@@ -21,7 +21,6 @@ import { PdfViewerPane } from './components/PdfViewerPane';
 import { PinLockModal, PinModalMode } from './components/PinLockModal';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { SavedSignaturesView } from './components/SavedSignaturesView';
-import { SignaturePreviewBlock } from './components/SignaturePreviewBlock';
 import { SignatureSheet } from './components/SignatureSheet';
 import { SplitPdfView } from './components/SplitPdfView';
 import {
@@ -69,10 +68,6 @@ function makeId(prefix: string): string {
 }
 
 const APP_LOGO_URL = '/assets/aistudio/pdf_cffb1117.png';
-
-const PREVIEW_SAMPLE_SIG_SVG = `data:image/svg+xml;utf8,${encodeURIComponent(
-  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 68" fill="none"><path d="M18 46C34 18 44 12 46 38C48 60 66 16 78 34C88 48 96 22 108 32C116 40 124 44 134 36C142 30 148 38 158 34C172 28 192 24 222 28" stroke="#111827" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M36 52C82 44 146 39 208 41" stroke="#111827" stroke-width="2" stroke-linecap="round"/></svg>`
-)}`;
 
 export default function App() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -981,97 +976,74 @@ export default function App() {
         ) : !activeDoc ? (
           /* Empty Welcome & Multi-PDF Upload Stage */
           <div className="flex-1 overflow-y-auto">
-            <div className="max-w-5xl mx-auto px-4 sm:px-6 py-8 sm:py-14">
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
-                <div className="lg:col-span-7 space-y-5">
-                  <div className="flex items-center gap-3">
-                    <img
-                      src={APP_LOGO_URL}
-                      alt="PDF reader/editor"
-                      className="w-12 h-12 object-contain"
-                    />
-                    <span className="text-sm font-semibold text-slate-600">
-                      PDF reader/editor
-                    </span>
-                  </div>
-
-                  <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-slate-900 leading-[1.15] [text-wrap:balance]">
-                    Read, sign, split, merge, and scan PDFs on any device.
-                  </h1>
-                  <p className="text-base text-slate-600 leading-relaxed max-w-xl">
-                    Open one or multiple PDFs at once. Automatically locate{' '}
-                    <span className="font-medium text-slate-900">
-                      End User&rsquo;s Name &amp; Signature
-                    </span>{' '}
-                    above the underline, attach extra PDFs or scanned pages, and
-                    share signed files directly to any app.
-                  </p>
-
-                  <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 pt-2">
-                    <button
-                      type="button"
-                      onClick={triggerUpload}
-                      disabled={isLoadingFiles}
-                      className="min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#DC2626] px-6 text-sm font-semibold text-white hover:bg-[#B91C1C] active:scale-[0.99] transition cursor-pointer"
-                    >
-                      <Upload className="w-4 h-4" />
-                      {isLoadingFiles ? 'Scanning PDFs...' : 'Upload PDF Files'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleLoadSampleForms}
-                      disabled={isLoadingFiles}
-                      className="min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-5 text-sm font-medium text-slate-800 hover:bg-slate-50 transition cursor-pointer"
-                    >
-                      <Layers className="w-4 h-4 text-[#DC2626]" />
-                      Try 3 Sample Forms
-                    </button>
-                  </div>
-
-                  <div className="pt-2 sm:hidden">
-                    <PWAInstallButton />
-                  </div>
-
-                  <div className="pt-4 border-t border-slate-200 grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs text-slate-600">
-                    <div>
-                      <div className="font-semibold text-slate-900 mb-0.5">
-                        Auto-locate &amp; batch sign
-                      </div>
-                      Signs one or multiple PDFs simultaneously.
-                    </div>
-                    <div>
-                      <div className="font-semibold text-slate-900 mb-0.5">
-                        Split &amp; merge PDFs
-                      </div>
-                      Extract page ranges or reorder and combine files.
-                    </div>
-                    <div>
-                      <div className="font-semibold text-slate-900 mb-0.5">
-                        Scan &amp; attach
-                      </div>
-                      Attach PDFs or scan paper pages on mobile &amp; tablet.
-                    </div>
-                  </div>
+            <div className="max-w-3xl mx-auto px-4 sm:px-6 py-8 sm:py-14">
+              <div className="space-y-5">
+                <div className="flex items-center gap-3">
+                  <img
+                    src={APP_LOGO_URL}
+                    alt="PDF reader/editor"
+                    className="w-12 h-12 object-contain"
+                  />
+                  <span className="text-sm font-semibold text-slate-600">
+                    PDF reader/editor
+                  </span>
                 </div>
 
-                <div className="lg:col-span-5">
-                  <div className="rounded-2xl bg-white border border-slate-200 p-5 sm:p-6 space-y-4">
-                    <div className="space-y-2">
-                      <div className="h-2.5 w-2/3 rounded bg-slate-200" />
-                      <div className="h-2 w-full rounded bg-slate-100" />
-                      <div className="h-2 w-5/6 rounded bg-slate-100" />
+                <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-slate-900 leading-[1.15] [text-wrap:balance]">
+                  Read, sign, split, merge, and scan PDFs on any device.
+                </h1>
+                <p className="text-base text-slate-600 leading-relaxed max-w-xl">
+                  Open one or multiple PDFs at once. Automatically locate{' '}
+                  <span className="font-medium text-slate-900">
+                    End User&rsquo;s Name &amp; Signature
+                  </span>{' '}
+                  above the underline, attach extra PDFs or scanned pages, and
+                  share signed files directly to any app.
+                </p>
+
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 pt-2">
+                  <button
+                    type="button"
+                    onClick={triggerUpload}
+                    disabled={isLoadingFiles}
+                    className="min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#DC2626] px-6 text-sm font-semibold text-white hover:bg-[#B91C1C] active:scale-[0.99] transition cursor-pointer"
+                  >
+                    <Upload className="w-4 h-4" />
+                    {isLoadingFiles ? 'Scanning PDFs...' : 'Upload PDF Files'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleLoadSampleForms}
+                    disabled={isLoadingFiles}
+                    className="min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-5 text-sm font-medium text-slate-800 hover:bg-slate-50 transition cursor-pointer"
+                  >
+                    <Layers className="w-4 h-4 text-[#DC2626]" />
+                    Try 3 Sample Forms
+                  </button>
+                </div>
+
+                <div className="pt-2 sm:hidden">
+                  <PWAInstallButton />
+                </div>
+
+                <div className="pt-4 border-t border-slate-200 grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs text-slate-600">
+                  <div>
+                    <div className="font-semibold text-slate-900 mb-0.5">
+                      Auto-locate &amp; batch sign
                     </div>
-
-                    <SignaturePreviewBlock
-                      name="Alexandra Marie De La Cruz"
-                      signatureDataUrl={PREVIEW_SAMPLE_SIG_SVG}
-                      inkColor="#111827"
-                      underlineWidthPx={260}
-                    />
-
-                    <p className="text-xs text-slate-500 text-center">
-                      Long names auto-scale to stay neatly inside the underline.
-                    </p>
+                    Signs one or multiple PDFs simultaneously.
+                  </div>
+                  <div>
+                    <div className="font-semibold text-slate-900 mb-0.5">
+                      Split &amp; merge PDFs
+                    </div>
+                    Extract page ranges or reorder and combine files.
+                  </div>
+                  <div>
+                    <div className="font-semibold text-slate-900 mb-0.5">
+                      Scan &amp; attach
+                    </div>
+                    Attach PDFs or scan paper pages on mobile &amp; tablet.
                   </div>
                 </div>
               </div>
