@@ -1,0 +1,1035 @@
+import React, { useCallback, useRef, useState } from 'react';
+import {
+  AlertCircle,
+  BookmarkCheck,
+  CheckCircle2,
+  Download,
+  FileText,
+  Layers,
+  Share2,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
+import { BatchQueueView } from './components/BatchQueueView';
+import { OfflineIndicator } from './components/OfflineIndicator';
+import { PdfViewerPane } from './components/PdfViewerPane';
+import { PWAInstallButton } from './components/PWAInstallButton';
+import { SavedSignaturesView } from './components/SavedSignaturesView';
+import { SignaturePreviewBlock } from './components/SignaturePreviewBlock';
+import { SignatureSheet } from './components/SignatureSheet';
+import {
+  applySignatureToPdf,
+  downloadBatchAsZip,
+  downloadBlob,
+  generateSamplePdfFiles,
+  getSignedFileName,
+  scanPdfForSignatureFields,
+  shareMultiplePdfs,
+  sharePdfBytes,
+} from './lib/pdfEngine';
+import {
+  deleteSignatureProfile,
+  loadSavedSignatures,
+  setDefaultSignatureProfile,
+  upsertSavedSignature,
+} from './lib/storage';
+import {
+  AppTab,
+  AppliedSignature,
+  PdfDocItem,
+  SavedSignatureProfile,
+  SignatureField,
+  ToastMessage,
+} from './types';
+
+function makeId(prefix: string): string {
+  return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+}
+
+// Crisp sample SVG data URL used only in the landing preview illustration
+const PREVIEW_SAMPLE_SIG_SVG = `data:image/svg+xml;utf8,${encodeURIComponent(
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 68" fill="none"><path d="M18 46C34 18 44 12 46 38C48 60 66 16 78 34C88 48 96 22 108 32C116 40 124 44 134 36C142 30 148 38 158 34C172 28 192 24 222 28" stroke="#111827" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M36 52C82 44 146 39 208 41" stroke="#111827" stroke-width="2" stroke-linecap="round"/></svg>`
+)}`;
+
+export default function App() {
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const [activeTab, setActiveTab] = useState<AppTab>('viewer');
+  const [docs, setDocs] = useState<PdfDocItem[]>([]);
+  const [activeDocId, setActiveDocId] = useState<string | null>(null);
+  const [savedProfiles, setSavedProfiles] = useState<SavedSignatureProfile[]>(
+    () => loadSavedSignatures()
+  );
+
+  const [isDragging, setIsDragging] = useState(false);
+  const [isLoadingFiles, setIsLoadingFiles] = useState(false);
+  const [isBatchProcessing, setIsBatchProcessing] = useState(false);
+
+  // Signature Sheet state
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [sheetMode, setSheetMode] = useState<'single' | 'batch' | 'save-only'>(
+    'single'
+  );
+  const [sheetTargetField, setSheetTargetField] = useState<
+    SignatureField | undefined
+  >(undefined);
+
+  // Toast queue
+  const [toasts, setToasts] = useState<ToastMessage[]>([]);
+
+  const pushToast = useCallback(
+    (text: string, tone: ToastMessage['tone'] = 'info') => {
+      const id = makeId('toast');
+      setToasts((prev) => [...prev.slice(-2), { id, text, tone }]);
+      setTimeout(() => {
+        setToasts((prev) => prev.filter((t) => t.id !== id));
+      }, 3600);
+    },
+    []
+  );
+
+  const defaultSavedProfile =
+    savedProfiles.find((p) => p.isDefault) ?? savedProfiles[0];
+  const activeDoc =
+    docs.find((d) => d.id === activeDocId) ?? docs[0] ?? null;
+
+  const triggerUpload = () => {
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+      fileInputRef.current.click();
+    }
+  };
+
+  const ingestPdfEntries = useCallback(
+    async (entries: Array<{ name: string; bytes: Uint8Array }>) => {
+      if (entries.length === 0) return;
+      setIsLoadingFiles(true);
+
+      const newItems: PdfDocItem[] = [];
+      let detectedCount = 0;
+
+      for (const entry of entries) {
+        const id = makeId('doc');
+        try {
+          const { pageCount, fields } = await scanPdfForSignatureFields(
+            entry.bytes
+          );
+          if (fields.length > 0) detectedCount++;
+          newItems.push({
+            id,
+            name: entry.name,
+            size: entry.bytes.byteLength,
+            pageCount,
+            originalBytes: entry.bytes.slice(),
+            fields,
+            activeFieldIndex: 0,
+            status: fields.length > 0 ? 'ready' : 'needs_placement',
+          });
+        } catch {
+          newItems.push({
+            id,
+            name: entry.name,
+            size: entry.bytes.byteLength,
+            pageCount: 1,
+            originalBytes: entry.bytes.slice(),
+            fields: [],
+            activeFieldIndex: 0,
+            status: 'error',
+            errorMessage: 'Unable to parse PDF file.',
+          });
+        }
+      }
+
+      setDocs((prev) => [...prev, ...newItems]);
+      setActiveDocId((current) => current ?? newItems[0].id);
+      if (newItems.length > 1) {
+        setActiveTab('batch');
+        pushToast(
+          `Loaded ${newItems.length} PDFs (${detectedCount} signature lines auto-located).`,
+          'success'
+        );
+      } else {
+        setActiveTab('viewer');
+        setActiveDocId(newItems[0].id);
+        const fCount = newItems[0].fields.length;
+        pushToast(
+          fCount > 0
+            ? `Located ${fCount} signature ${fCount === 1 ? 'line' : 'lines'}.`
+            : 'No selectable signature label found — tap Place Line to set it.',
+          fCount > 0 ? 'success' : 'warning'
+        );
+      }
+
+      setIsLoadingFiles(false);
+    },
+    [pushToast]
+  );
+
+  const handleFilesSelected = async (fileList: FileList | null) => {
+    if (!fileList || fileList.length === 0) return;
+    const files = Array.from(fileList).filter(
+      (f) =>
+        f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf')
+    );
+    if (files.length === 0) {
+      pushToast('Please select one or more PDF files.', 'warning');
+      return;
+    }
+
+    const entries: Array<{ name: string; bytes: Uint8Array }> = [];
+    for (const file of files) {
+      const buf = await file.arrayBuffer();
+      entries.push({ name: file.name, bytes: new Uint8Array(buf) });
+    }
+    await ingestPdfEntries(entries);
+  };
+
+  const handleLoadSampleForms = async () => {
+    setIsLoadingFiles(true);
+    try {
+      const samples = await generateSamplePdfFiles();
+      await ingestPdfEntries(samples);
+    } catch {
+      pushToast('Could not generate sample PDF forms.', 'error');
+      setIsLoadingFiles(false);
+    }
+  };
+
+  const handleDragOver = (e: React.DragEvent) => {
+    e.preventDefault();
+    if (!isDragging) setIsDragging(true);
+  };
+
+  const handleDragLeave = (e: React.DragEvent) => {
+    if (e.currentTarget === e.target) {
+      setIsDragging(false);
+    }
+  };
+
+  const handleDrop = async (e: React.DragEvent) => {
+    e.preventDefault();
+    setIsDragging(false);
+    await handleFilesSelected(e.dataTransfer.files);
+  };
+
+  const handleOpenSignSheet = (field?: SignatureField) => {
+    if (!activeDoc) return;
+    setSheetTargetField(
+      field ?? activeDoc.fields[activeDoc.activeFieldIndex] ?? activeDoc.fields[0]
+    );
+    setSheetMode('single');
+    setSheetOpen(true);
+  };
+
+  const handleOpenBatchSignSheet = () => {
+    if (docs.length === 0) return;
+    const sampleField =
+      activeDoc?.fields[0] ?? docs.find((d) => d.fields.length > 0)?.fields[0];
+    setSheetTargetField(sampleField);
+    setSheetMode('batch');
+    setSheetOpen(true);
+  };
+
+  const maybePersistProfile = (
+    signature: AppliedSignature,
+    saveForFuture: boolean
+  ) => {
+    if (!saveForFuture) return;
+    setSavedProfiles((prev) =>
+      upsertSavedSignature(prev, {
+        label: signature.name,
+        name: signature.name,
+        signatureDataUrl: signature.signatureDataUrl,
+        inkColor: signature.inkColor,
+      })
+    );
+  };
+
+  const handleApplySingle = async (
+    signature: AppliedSignature,
+    saveForFuture: boolean
+  ) => {
+    if (!activeDoc) return;
+    setSheetOpen(false);
+    maybePersistProfile(signature, saveForFuture);
+
+    const targetFields =
+      activeDoc.fields.length > 0
+        ? activeDoc.fields
+        : sheetTargetField
+        ? [sheetTargetField]
+        : [];
+
+    if (targetFields.length === 0) {
+      pushToast('Tap "Place Line" on the PDF first to set where to sign.', 'warning');
+      return;
+    }
+
+    try {
+      const signedBytes = await applySignatureToPdf(
+        activeDoc.originalBytes,
+        targetFields,
+        signature
+      );
+      setDocs((prev) =>
+        prev.map((d) =>
+          d.id === activeDoc.id
+            ? {
+                ...d,
+                fields: targetFields,
+                signedBytes,
+                signature,
+                status: 'signed',
+              }
+            : d
+        )
+      );
+      pushToast(`Signed "${activeDoc.name}".`, 'success');
+    } catch {
+      pushToast('Failed to apply signature to this PDF.', 'error');
+    }
+  };
+
+  const handleApplyAll = async (
+    signature: AppliedSignature,
+    saveForFuture: boolean
+  ) => {
+    if (docs.length === 0) return;
+    setSheetOpen(false);
+    setIsBatchProcessing(true);
+    maybePersistProfile(signature, saveForFuture);
+
+    let signedCount = 0;
+    let skippedCount = 0;
+
+    try {
+      const updated = await Promise.all(
+        docs.map(async (doc) => {
+          if (doc.fields.length === 0) {
+            skippedCount++;
+            return doc;
+          }
+          try {
+            const signedBytes = await applySignatureToPdf(
+              doc.originalBytes,
+              doc.fields,
+              signature
+            );
+            signedCount++;
+            return {
+              ...doc,
+              signedBytes,
+              signature,
+              status: 'signed' as const,
+            };
+          } catch {
+            skippedCount++;
+            return doc;
+          }
+        })
+      );
+
+      setDocs(updated);
+
+      if (skippedCount > 0) {
+        pushToast(
+          `Signed ${signedCount} PDFs. ${skippedCount} need manual line placement.`,
+          'warning'
+        );
+      } else {
+        pushToast(
+          `Signed all ${signedCount} PDFs simultaneously.`,
+          'success'
+        );
+      }
+    } finally {
+      setIsBatchProcessing(false);
+    }
+  };
+
+  const handleSaveProfileOnly = (signature: AppliedSignature) => {
+    setSavedProfiles((prev) =>
+      upsertSavedSignature(prev, {
+        label: signature.name,
+        name: signature.name,
+        signatureDataUrl: signature.signatureDataUrl,
+        inkColor: signature.inkColor,
+      })
+    );
+    setSheetOpen(false);
+    pushToast(`Saved signature for ${signature.name}.`, 'success');
+  };
+
+  const handleRescanDoc = async (docId: string) => {
+    const target = docs.find((d) => d.id === docId);
+    if (!target) return;
+    try {
+      const { fields } = await scanPdfForSignatureFields(target.originalBytes);
+      let nextSignedBytes = target.signedBytes;
+      if (target.signature && fields.length > 0) {
+        nextSignedBytes = await applySignatureToPdf(
+          target.originalBytes,
+          fields,
+          target.signature
+        );
+      }
+      setDocs((prev) =>
+        prev.map((d) =>
+          d.id === docId
+            ? {
+                ...d,
+                fields,
+                activeFieldIndex: 0,
+                signedBytes: target.signature ? nextSignedBytes : undefined,
+                status:
+                  target.signature && fields.length > 0
+                    ? 'signed'
+                    : fields.length > 0
+                    ? 'ready'
+                    : 'needs_placement',
+              }
+            : d
+        )
+      );
+      pushToast(
+        fields.length > 0
+          ? `Re-located ${fields.length} signature ${fields.length === 1 ? 'line' : 'lines'}.`
+          : 'No selectable signature label found — use Place Line.',
+        fields.length > 0 ? 'success' : 'warning'
+      );
+    } catch {
+      pushToast('Failed to scan document.', 'error');
+    }
+  };
+
+  const handleUpdateField = useCallback(
+    (docId: string, fieldId: string, patch: Partial<SignatureField>) => {
+      setDocs((prev) =>
+        prev.map((d) => {
+          if (d.id !== docId) return d;
+          const nextFields = d.fields.map((f) =>
+            f.id === fieldId ? { ...f, ...patch } : f
+          );
+          if (d.signature) {
+            // Re-stamp live against original bytes in background
+            applySignatureToPdf(d.originalBytes, nextFields, d.signature).then(
+              (rebuilt) => {
+                setDocs((latest) =>
+                  latest.map((item) =>
+                    item.id === docId ? { ...item, signedBytes: rebuilt } : item
+                  )
+                );
+              }
+            );
+          }
+          return { ...d, fields: nextFields };
+        })
+      );
+    },
+    []
+  );
+
+  const handlePlaceManualField = (
+    docId: string,
+    pageIndex: number,
+    centerX: number,
+    underlineY: number,
+    pageWidth: number,
+    pageHeight: number
+  ) => {
+    const field: SignatureField = {
+      id: makeId('manual'),
+      pageIndex,
+      pageWidth,
+      pageHeight,
+      centerX,
+      underlineY,
+      underlineWidth: Math.min(210, pageWidth - 72),
+      topAnchorY: Math.min(underlineY + 66, pageHeight - 20),
+      labelText: "End User's Name & Signature",
+      acknowledgedText: 'Acknowledged By:',
+      source: 'manual',
+      matchPriority: 1,
+    };
+
+    setDocs((prev) =>
+      prev.map((d) =>
+        d.id === docId
+          ? {
+              ...d,
+              fields: [field],
+              activeFieldIndex: 0,
+              status: d.signature ? 'signed' : 'ready',
+            }
+          : d
+      )
+    );
+    pushToast('Signature line placed. Tap the button to sign.', 'success');
+  };
+
+  const handleSaveDoc = (doc: PdfDocItem) => {
+    const bytes = doc.signedBytes ?? doc.originalBytes;
+    const outName = doc.signedBytes ? getSignedFileName(doc.name) : doc.name;
+    downloadBlob(new Blob([bytes.slice()], { type: 'application/pdf' }), outName);
+    pushToast(`Saved ${outName}.`, 'success');
+  };
+
+  const handleShareDoc = async (doc: PdfDocItem) => {
+    const bytes = doc.signedBytes ?? doc.originalBytes;
+    const outName = doc.signedBytes ? getSignedFileName(doc.name) : doc.name;
+    const outcome = await sharePdfBytes(bytes, outName);
+    if (outcome === 'downloaded') {
+      pushToast(`Downloaded ${outName} (ready to share in any app).`, 'info');
+    } else if (outcome === 'shared') {
+      pushToast(`Shared ${outName}.`, 'success');
+    }
+  };
+
+  const handleDownloadAllZip = async () => {
+    const signedDocs = docs.filter((d) => d.status === 'signed');
+    const target = signedDocs.length > 0 ? signedDocs : docs;
+    await downloadBatchAsZip(target);
+    pushToast(`Downloaded ${target.length} PDFs as ZIP.`, 'success');
+  };
+
+  const handleShareAll = async () => {
+    const signedDocs = docs.filter((d) => d.status === 'signed');
+    const target = signedDocs.length > 0 ? signedDocs : docs;
+    const outcome = await shareMultiplePdfs(target);
+    if (outcome === 'zipped') {
+      pushToast(
+        `Saved ${target.length} PDFs as ZIP for sharing.`,
+        'info'
+      );
+    } else if (outcome === 'shared') {
+      pushToast(`Shared ${target.length} PDFs.`, 'success');
+    }
+  };
+
+  const handleRemoveDoc = (docId: string) => {
+    setDocs((prev) => {
+      const next = prev.filter((d) => d.id !== docId);
+      if (activeDocId === docId) {
+        setActiveDocId(next[0]?.id ?? null);
+      }
+      return next;
+    });
+  };
+
+  const initialNameForSheet =
+    sheetMode === 'save-only'
+      ? ''
+      : activeDoc?.signature?.name ?? defaultSavedProfile?.name ?? '';
+
+  const initialSigForSheet =
+    sheetMode === 'save-only'
+      ? ''
+      : activeDoc?.signature?.signatureDataUrl ??
+        defaultSavedProfile?.signatureDataUrl ??
+        '';
+
+  const initialInkForSheet =
+    sheetMode === 'save-only'
+      ? '#111827'
+      : activeDoc?.signature?.inkColor ??
+        defaultSavedProfile?.inkColor ??
+        '#111827';
+
+  const signedCount = docs.filter((d) => d.status === 'signed').length;
+
+  return (
+    <div
+      className="h-dvh flex flex-col bg-[#F4F6F9] text-slate-900 overflow-hidden"
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
+    >
+      {/* Hidden multi-file PDF input */}
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="application/pdf,.pdf"
+        multiple
+        className="hidden"
+        onChange={(e) => handleFilesSelected(e.target.files)}
+      />
+
+      {/* Top Bar (3-zone contract on desktop, compact 52px on mobile) */}
+      <header className="h-[52px] sm:h-[60px] bg-white border-b border-slate-200 px-4 sm:px-6 flex items-center justify-between gap-4 sm:gap-8 shrink-0 z-30 pt-safe">
+        <button
+          type="button"
+          onClick={() => setActiveTab('viewer')}
+          className="text-base sm:text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0 cursor-pointer"
+          style={{ fontFamily: 'var(--font-display)' }}
+        >
+          SignFlow
+        </button>
+
+        {/* Desktop navigation links */}
+        <nav
+          aria-label="Primary navigation"
+          className="hidden md:flex items-center gap-6 text-sm font-medium"
+        >
+          <button
+            type="button"
+            onClick={() => setActiveTab('viewer')}
+            className={`whitespace-nowrap shrink-0 py-1 border-b-2 transition-colors cursor-pointer ${
+              activeTab === 'viewer'
+                ? 'border-[#1E40AF] text-slate-900'
+                : 'border-transparent text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            Viewer
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('batch')}
+            className={`whitespace-nowrap shrink-0 py-1 border-b-2 transition-colors cursor-pointer tabular-nums ${
+              activeTab === 'batch'
+                ? 'border-[#1E40AF] text-slate-900'
+                : 'border-transparent text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            Batch Queue{docs.length > 0 ? ` (${docs.length})` : ''}
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('saved')}
+            className={`whitespace-nowrap shrink-0 py-1 border-b-2 transition-colors cursor-pointer tabular-nums ${
+              activeTab === 'saved'
+                ? 'border-[#1E40AF] text-slate-900'
+                : 'border-transparent text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            Saved Signatures{savedProfiles.length > 0 ? ` (${savedProfiles.length})` : ''}
+          </button>
+        </nav>
+
+        {/* Single primary action (+ optional PWA install button when prompt is available) */}
+        <div className="flex items-center gap-2 shrink-0">
+          <div className="hidden sm:block">
+            <PWAInstallButton compact />
+          </div>
+          <button
+            type="button"
+            onClick={triggerUpload}
+            className="min-h-[38px] sm:min-h-[40px] inline-flex items-center gap-1.5 rounded-lg bg-[#1E40AF] px-3.5 text-xs sm:text-sm font-semibold text-white hover:bg-[#1D3A9A] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Upload className="w-4 h-4" />
+            <span>Upload PDF</span>
+          </button>
+        </div>
+      </header>
+
+      {/* Main Content Area */}
+      <main className="flex-1 min-h-0 flex overflow-hidden pb-[58px] md:pb-0">
+        {activeTab === 'saved' ? (
+          <div className="flex-1 overflow-y-auto">
+            <SavedSignaturesView
+              profiles={savedProfiles}
+              openPdfCount={docs.length}
+              onCreateNew={() => {
+                setSheetMode('save-only');
+                setSheetOpen(true);
+              }}
+              onSetDefault={(id) => {
+                setSavedProfiles((prev) => setDefaultSignatureProfile(prev, id));
+                pushToast('Default signature updated.', 'info');
+              }}
+              onDelete={(id) => {
+                setSavedProfiles((prev) => deleteSignatureProfile(prev, id));
+                pushToast('Saved signature removed.', 'info');
+              }}
+              onApplyToAllOpen={(profile) => {
+                handleApplyAll(
+                  {
+                    name: profile.name,
+                    signatureDataUrl: profile.signatureDataUrl,
+                    inkColor: profile.inkColor,
+                    appliedAt: Date.now(),
+                  },
+                  false
+                );
+                setActiveTab('batch');
+              }}
+            />
+          </div>
+        ) : activeTab === 'batch' ? (
+          <div className="flex-1 overflow-y-auto">
+            <BatchQueueView
+              docs={docs}
+              defaultSavedProfile={defaultSavedProfile}
+              isBatchProcessing={isBatchProcessing}
+              onUploadClick={triggerUpload}
+              onLoadSamples={handleLoadSampleForms}
+              onSelectDoc={(docId) => {
+                setActiveDocId(docId);
+                setActiveTab('viewer');
+              }}
+              onRemoveDoc={handleRemoveDoc}
+              onSaveDoc={handleSaveDoc}
+              onShareDoc={handleShareDoc}
+              onOpenBatchSignSheet={handleOpenBatchSignSheet}
+              onQuickBatchApplyDefault={() => {
+                if (!defaultSavedProfile) return;
+                handleApplyAll(
+                  {
+                    name: defaultSavedProfile.name,
+                    signatureDataUrl: defaultSavedProfile.signatureDataUrl,
+                    inkColor: defaultSavedProfile.inkColor,
+                    appliedAt: Date.now(),
+                  },
+                  false
+                );
+              }}
+              onDownloadAllZip={handleDownloadAllZip}
+              onShareAll={handleShareAll}
+            />
+          </div>
+        ) : !activeDoc ? (
+          /* Empty Welcome & Multi-PDF Upload Stage */
+          <div className="flex-1 overflow-y-auto">
+            <div className="max-w-5xl mx-auto px-4 sm:px-6 py-8 sm:py-14">
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
+                <div className="lg:col-span-7 space-y-5">
+                  <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-slate-900 leading-[1.15] [text-wrap:balance]">
+                    Locate, sign, and batch-complete PDF acknowledgments.
+                  </h1>
+                  <p className="text-base text-slate-600 leading-relaxed max-w-xl">
+                    Open one or multiple PDFs at once. SignFlow locates{' '}
+                    <span className="font-medium text-slate-900">
+                      End User&rsquo;s Name &amp; Signature
+                    </span>{' '}
+                    above the underline, centers your signature below{' '}
+                    <span className="font-medium text-slate-900">
+                      Acknowledged By:
+                    </span>
+                    , and shrinks long names automatically so they never cross
+                    the line.
+                  </p>
+
+                  <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 pt-2">
+                    <button
+                      type="button"
+                      onClick={triggerUpload}
+                      disabled={isLoadingFiles}
+                      className="min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#1E40AF] px-6 text-sm font-semibold text-white hover:bg-[#1D3A9A] active:scale-[0.99] transition cursor-pointer"
+                    >
+                      <Upload className="w-4 h-4" />
+                      {isLoadingFiles ? 'Scanning PDFs...' : 'Upload PDF Files'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleLoadSampleForms}
+                      disabled={isLoadingFiles}
+                      className="min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-5 text-sm font-medium text-slate-800 hover:bg-slate-50 transition cursor-pointer"
+                    >
+                      <Layers className="w-4 h-4 text-[#1E40AF]" />
+                      Try 3 Sample Forms
+                    </button>
+                  </div>
+
+                  <div className="pt-2 sm:hidden">
+                    <PWAInstallButton />
+                  </div>
+
+                  <div className="pt-4 border-t border-slate-200 grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs text-slate-600">
+                    <div>
+                      <div className="font-semibold text-slate-900 mb-0.5">
+                        Auto-locate line
+                      </div>
+                      Places a sign button directly above the underline.
+                    </div>
+                    <div>
+                      <div className="font-semibold text-slate-900 mb-0.5">
+                        Batch signing
+                      </div>
+                      Apply one saved signature to multiple PDFs simultaneously.
+                    </div>
+                    <div>
+                      <div className="font-semibold text-slate-900 mb-0.5">
+                        Save &amp; share
+                      </div>
+                      Works offline and shares directly to any Android app.
+                    </div>
+                  </div>
+                </div>
+
+                {/* Right column: crisp live preview of the centered signature placement */}
+                <div className="lg:col-span-5">
+                  <div className="rounded-2xl bg-white border border-slate-200 p-5 sm:p-6 space-y-4">
+                    <div className="space-y-2">
+                      <div className="h-2.5 w-2/3 rounded bg-slate-200" />
+                      <div className="h-2 w-full rounded bg-slate-100" />
+                      <div className="h-2 w-5/6 rounded bg-slate-100" />
+                    </div>
+
+                    <SignaturePreviewBlock
+                      name="Alexandra Marie De La Cruz"
+                      signatureDataUrl={PREVIEW_SAMPLE_SIG_SVG}
+                      inkColor="#111827"
+                      underlineWidthPx={260}
+                    />
+
+                    <p className="text-xs text-slate-500 text-center">
+                      Long names auto-scale to fit neatly within the underline.
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        ) : (
+          /* Active PDF Viewer + Desktop Queue Sidebar */
+          <div className="flex-1 min-h-0 flex overflow-hidden">
+            {/* Desktop sidebar for switching between multiple open PDFs */}
+            <aside className="hidden lg:flex w-72 shrink-0 flex-col bg-white border-r border-slate-200">
+              <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between gap-2">
+                <div className="text-xs font-semibold text-slate-700 tabular-nums">
+                  Open PDFs ({docs.length})
+                </div>
+                <button
+                  type="button"
+                  onClick={triggerUpload}
+                  className="text-xs font-medium text-[#1E40AF] hover:underline cursor-pointer"
+                >
+                  + Add
+                </button>
+              </div>
+
+              <div className="flex-1 overflow-y-auto divide-y divide-slate-100">
+                {docs.map((item) => {
+                  const selected = item.id === activeDoc.id;
+                  return (
+                    <div
+                      key={item.id}
+                      className={`group flex items-center gap-2.5 px-3 py-2.5 transition-colors ${
+                        selected ? 'bg-blue-50/70' : 'hover:bg-slate-50'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setActiveDocId(item.id)}
+                        className="flex items-start gap-2.5 min-w-0 flex-1 text-left cursor-pointer"
+                      >
+                        <div className="mt-0.5 shrink-0">
+                          {item.status === 'signed' ? (
+                            <CheckCircle2 className="w-4 h-4 text-emerald-700" />
+                          ) : item.fields.length === 0 ? (
+                            <AlertCircle className="w-4 h-4 text-amber-600" />
+                          ) : (
+                            <FileText className="w-4 h-4 text-[#1E40AF]" />
+                          )}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="text-xs font-medium text-slate-900 truncate">
+                            {item.name}
+                          </div>
+                          <div className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
+                            {item.status === 'signed'
+                              ? 'Signed'
+                              : item.fields.length > 0
+                              ? `Line found · p.${item.fields[0].pageIndex + 1}`
+                              : 'Place manually'}
+                          </div>
+                        </div>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveDoc(item.id)}
+                        className="p-1.5 rounded-md text-slate-400 hover:text-red-600 hover:bg-red-50 opacity-0 group-hover:opacity-100 focus:opacity-100 transition cursor-pointer shrink-0"
+                        aria-label={`Close ${item.name}`}
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Batch sidebar actions */}
+              {(docs.length > 1 || signedCount > 0) && (
+                <div className="p-3 border-t border-slate-200 bg-slate-50/70 space-y-2">
+                  {docs.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={handleOpenBatchSignSheet}
+                      disabled={isBatchProcessing}
+                      className="w-full min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#1E40AF] px-3 text-xs font-semibold text-white hover:bg-[#1D3A9A] disabled:opacity-50 cursor-pointer"
+                    >
+                      <Layers className="w-3.5 h-3.5" />
+                      Batch Sign All ({docs.length})
+                    </button>
+                  )}
+                  {signedCount > 0 && (
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        onClick={handleDownloadAllZip}
+                        className="min-h-[36px] inline-flex items-center justify-center gap-1 rounded-lg border border-slate-200 bg-white px-2 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        ZIP ({signedCount})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleShareAll}
+                        className="min-h-[36px] inline-flex items-center justify-center gap-1 rounded-lg border border-slate-200 bg-white px-2 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+                      >
+                        <Share2 className="w-3.5 h-3.5" />
+                        Share All
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+            </aside>
+
+            {/* Primary PDF Viewer Pane */}
+            <div className="flex-1 min-w-0 min-h-0">
+              <PdfViewerPane
+                doc={activeDoc}
+                totalOpenCount={docs.length}
+                onOpenSignSheet={handleOpenSignSheet}
+                onOpenBatchSign={handleOpenBatchSignSheet}
+                onSaveDoc={handleSaveDoc}
+                onShareDoc={handleShareDoc}
+                onRescanDoc={handleRescanDoc}
+                onUpdateField={handleUpdateField}
+                onPlaceManualField={handlePlaceManualField}
+              />
+            </div>
+          </div>
+        )}
+      </main>
+
+      {/* Mobile Bottom Tab Bar (56px height — stays under 15% total sticky cap with 52px top bar) */}
+      <nav
+        aria-label="Mobile navigation"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-30 h-[56px] pb-safe bg-white/95 backdrop-blur-md border-t border-slate-200 grid grid-cols-3"
+      >
+        <button
+          type="button"
+          onClick={() => setActiveTab('viewer')}
+          className={`flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
+            activeTab === 'viewer' ? 'text-[#1E40AF]' : 'text-slate-500'
+          }`}
+        >
+          <FileText className="w-5 h-5" />
+          <span className="text-[10px] font-medium">Viewer</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('batch')}
+          className={`flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
+            activeTab === 'batch' ? 'text-[#1E40AF]' : 'text-slate-500'
+          }`}
+        >
+          <Layers className="w-5 h-5" />
+          <span className="text-[10px] font-medium tabular-nums">
+            Batch{docs.length > 0 ? ` (${docs.length})` : ''}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('saved')}
+          className={`flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
+            activeTab === 'saved' ? 'text-[#1E40AF]' : 'text-slate-500'
+          }`}
+        >
+          <BookmarkCheck className="w-5 h-5" />
+          <span className="text-[10px] font-medium">Saved</span>
+        </button>
+      </nav>
+
+      {/* Drag & drop overlay */}
+      {isDragging && (
+        <div className="pointer-events-none fixed inset-0 z-50 bg-[#1E40AF]/10 backdrop-blur-[2px] flex items-center justify-center p-6">
+          <div className="rounded-2xl bg-white border-2 border-dashed border-[#1E40AF] px-8 py-6 text-center shadow-xl">
+            <Upload className="w-8 h-8 text-[#1E40AF] mx-auto mb-2" />
+            <div className="text-base font-semibold text-slate-900">
+              Drop PDF files to open
+            </div>
+            <div className="text-xs text-slate-500 mt-1">
+              Drop multiple files to batch sign them together
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Signature Form Sheet */}
+      <SignatureSheet
+        open={sheetOpen}
+        onClose={() => setSheetOpen(false)}
+        title={
+          sheetMode === 'save-only'
+            ? 'New Saved Signature'
+            : sheetMode === 'batch'
+            ? `Batch Sign ${docs.length} PDFs`
+            : "End User's Name & Signature"
+        }
+        subtitle={
+          sheetMode === 'save-only'
+            ? 'Saved privately on this device for instant reuse.'
+            : sheetMode === 'batch'
+            ? 'This name and signature will be centered on every open PDF simultaneously.'
+            : 'Type your full name and draw your signature. Long names automatically fit inside the underline.'
+        }
+        initialName={initialNameForSheet}
+        initialSignatureDataUrl={initialSigForSheet}
+        initialInkColor={initialInkForSheet}
+        acknowledgedText={sheetTargetField?.acknowledgedText ?? 'Acknowledged By:'}
+        labelText={sheetTargetField?.labelText ?? "End User's Name & Signature"}
+        savedProfiles={savedProfiles}
+        openPdfCount={docs.length}
+        saveOnlyMode={sheetMode === 'save-only'}
+        defaultBatchMode={sheetMode === 'batch'}
+        onApplySingle={handleApplySingle}
+        onApplyAll={handleApplyAll}
+        onSaveProfileOnly={handleSaveProfileOnly}
+      />
+
+      {/* Offline status indicator */}
+      <OfflineIndicator />
+
+      {/* Toast notifications */}
+      {toasts.length > 0 && (
+        <div
+          aria-live="polite"
+          className="fixed bottom-16 md:bottom-5 left-1/2 -translate-x-1/2 z-50 flex flex-col items-center gap-2 w-[calc(100%-2rem)] max-w-md pointer-events-none"
+        >
+          {toasts.map((toast) => (
+            <div
+              key={toast.id}
+              className={`pointer-events-auto animate-toast-in w-full sm:w-auto flex items-center justify-between gap-3 rounded-xl px-4 py-2.5 text-xs font-medium shadow-lg ${
+                toast.tone === 'success'
+                  ? 'bg-slate-900 text-white'
+                  : toast.tone === 'warning'
+                  ? 'bg-amber-900 text-white'
+                  : toast.tone === 'error'
+                  ? 'bg-red-700 text-white'
+                  : 'bg-slate-800 text-white'
+              }`}
+            >
+              <span>{toast.text}</span>
+              <button
+                type="button"
+                onClick={() =>
+                  setToasts((prev) => prev.filter((t) => t.id !== toast.id))
+                }
+                className="text-white/70 hover:text-white cursor-pointer shrink-0"
+                aria-label="Dismiss notification"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}

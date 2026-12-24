@@ -1,0 +1,6 @@
+{
+  "name": "SignFlow PDF",
+  "description": "Mobile-ready PDF viewer and batch signer that auto-locates End User's Name & Signature fields, centers signatures with auto-fitted names, saves reusable signatures, and shares signed PDFs to any app.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
