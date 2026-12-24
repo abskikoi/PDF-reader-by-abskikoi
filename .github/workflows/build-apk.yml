@@ -28,11 +28,11 @@ jobs:
             echo "::warning::No package-lock.json found; commit package-lock.json for reproducible builds."
             npm install --legacy-peer-deps
           fi
-          npm install --no-save --legacy-peer-deps \
+          npm install --legacy-peer-deps \
             @capacitor/core@7.0.1 \
             @capacitor/android@7.0.1 \
             @capacitor/status-bar@7.0.1
-          npm install --no-save --legacy-peer-deps -D \
+          npm install --legacy-peer-deps -D \
             @capacitor/cli@7.0.1 \
             @capacitor/assets@3.0.5
 
@@ -42,6 +42,8 @@ jobs:
       - name: Generate Android project, icons, and harden manifest
         run: |
           set -e
+          pwd
+          npx cap --version
           if [ ! -d android ]; then
             npx cap add android
           fi
