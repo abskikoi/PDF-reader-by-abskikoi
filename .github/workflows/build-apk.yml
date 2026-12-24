@@ -13,47 +13,53 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
-          node-version: 20
+          node-version: 22
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
 
       - name: Install app and pinned Capacitor dependencies
         run: |
-          if [ -f package-lock.json ]; then
-            npm ci --legacy-peer-deps
+          set -e
+          if [ -f bun.lock ]; then
+            bun install --frozen-lockfile
           else
-            echo "::warning::No package-lock.json found; commit package-lock.json for reproducible builds."
-            npm install --legacy-peer-deps
+            echo "::warning::No bun.lock found; running bun install."
+            bun install
           fi
-          npm install --legacy-peer-deps \
+          bun add --exact \
             @capacitor/core@7.0.1 \
             @capacitor/android@7.0.1 \
             @capacitor/status-bar@7.0.1
-          npm install --legacy-peer-deps -D \
+          bun add -d --exact \
             @capacitor/cli@7.0.1 \
             @capacitor/assets@3.0.5
 
       - name: Build web app
-        run: npm run build
+        run: bun run build
 
       - name: Generate Android project, icons, and harden manifest
         run: |
           set -e
           pwd
-          npx cap --version
+          bunx cap --version
           if [ ! -d android ]; then
-            npx cap add android
+            bunx cap add android
           fi
           test -d android || (echo "::error::cap add android did not create android/" && exit 1)
 
           if [ -f assets/pdf.png ]; then
             cp assets/pdf.png assets/icon.png
-            npx @capacitor/assets generate --android
+            bunx @capacitor/assets generate --android
           elif [ -f assets/icon.png ]; then
-            npx @capacitor/assets generate --android
+            bunx @capacitor/assets generate --android
           else
             echo "No assets/pdf.png or assets/icon.png found; keeping default Capacitor icon."
           fi
@@ -79,10 +85,10 @@ jobs:
           PY
           fi
 
-          npx cap sync android
+          bunx cap sync android
 
       - name: Setup Java
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '21'
@@ -113,7 +119,7 @@ jobs:
           fi
 
       - name: Upload APK artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: PDF_by_Abski.apk
           path: ${{ env.APK_PATH }}
