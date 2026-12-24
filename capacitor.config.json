@@ -1,0 +1,14 @@
+{
+  "appId": "com.PdfEditorByAbskikoi.studio",
+  "appName": "PDF editor by Abskikoi",
+  "webDir": "dist",
+  "android": {
+    "adjustMarginsForEdgeToEdge": "auto"
+  },
+  "plugins": {
+    "StatusBar": {
+      "overlaysWebView": false,
+      "style": "DEFAULT"
+    }
+  }
+}
