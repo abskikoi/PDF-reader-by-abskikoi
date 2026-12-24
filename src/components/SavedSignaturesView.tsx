@@ -34,7 +34,7 @@ export const SavedSignaturesView: React.FC<SavedSignaturesViewProps> = ({
         <button
           type="button"
           onClick={onCreateNew}
-          className="min-h-[42px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#1E40AF] px-4 text-sm font-semibold text-white hover:bg-[#1D3A9A] cursor-pointer whitespace-nowrap"
+          className="min-h-[42px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#DC2626] px-4 text-sm font-semibold text-white hover:bg-[#B91C1C] cursor-pointer whitespace-nowrap"
         >
           <Plus className="w-4 h-4" />
           New Signature
@@ -53,7 +53,7 @@ export const SavedSignaturesView: React.FC<SavedSignaturesViewProps> = ({
           <button
             type="button"
             onClick={onCreateNew}
-            className="mt-5 min-h-[44px] inline-flex items-center gap-2 rounded-xl bg-[#1E40AF] px-5 text-sm font-semibold text-white hover:bg-[#1D3A9A] cursor-pointer"
+            className="mt-5 min-h-[44px] inline-flex items-center gap-2 rounded-xl bg-[#DC2626] px-5 text-sm font-semibold text-white hover:bg-[#B91C1C] cursor-pointer"
           >
             <Plus className="w-4 h-4" />
             Create Saved Signature
@@ -115,7 +115,7 @@ export const SavedSignaturesView: React.FC<SavedSignaturesViewProps> = ({
                   <button
                     type="button"
                     onClick={() => onApplyToAllOpen(profile)}
-                    className="ml-auto min-h-[38px] inline-flex items-center gap-1.5 rounded-lg bg-[#1E40AF] px-3 text-xs font-semibold text-white hover:bg-[#1D3A9A] cursor-pointer whitespace-nowrap"
+                    className="ml-auto min-h-[38px] inline-flex items-center gap-1.5 rounded-lg bg-[#DC2626] px-3 text-xs font-semibold text-white hover:bg-[#B91C1C] cursor-pointer whitespace-nowrap"
                   >
                     <Layers className="w-3.5 h-3.5" />
                     Apply to {openPdfCount}{' '}

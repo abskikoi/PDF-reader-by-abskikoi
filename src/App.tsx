@@ -3,21 +3,26 @@ import {
   AlertCircle,
   BookmarkCheck,
   CheckCircle2,
+  Combine,
   Download,
   FileText,
   Layers,
+  Scissors,
   Share2,
   Trash2,
   Upload,
   X,
 } from 'lucide-react';
 import { BatchQueueView } from './components/BatchQueueView';
+import { DocumentScannerModal } from './components/DocumentScannerModal';
+import { MergePdfView } from './components/MergePdfView';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PdfViewerPane } from './components/PdfViewerPane';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { SavedSignaturesView } from './components/SavedSignaturesView';
 import { SignaturePreviewBlock } from './components/SignaturePreviewBlock';
 import { SignatureSheet } from './components/SignatureSheet';
+import { SplitPdfView } from './components/SplitPdfView';
 import {
   applySignatureToPdf,
   downloadBatchAsZip,
@@ -28,6 +33,7 @@ import {
   shareMultiplePdfs,
   sharePdfBytes,
 } from './lib/pdfEngine';
+import { appendPdfAttachment, GeneratedPdfOutput } from './lib/pdfTools';
 import {
   deleteSignatureProfile,
   loadSavedSignatures,
@@ -47,7 +53,8 @@ function makeId(prefix: string): string {
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
 }
 
-// Crisp sample SVG data URL used only in the landing preview illustration
+const APP_LOGO_URL = '/assets/aistudio/pdf_cffb1117.png';
+
 const PREVIEW_SAMPLE_SIG_SVG = `data:image/svg+xml;utf8,${encodeURIComponent(
   `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 68" fill="none"><path d="M18 46C34 18 44 12 46 38C48 60 66 16 78 34C88 48 96 22 108 32C116 40 124 44 134 36C142 30 148 38 158 34C172 28 192 24 222 28" stroke="#111827" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M36 52C82 44 146 39 208 41" stroke="#111827" stroke-width="2" stroke-linecap="round"/></svg>`
 )}`;
@@ -74,6 +81,9 @@ export default function App() {
   const [sheetTargetField, setSheetTargetField] = useState<
     SignatureField | undefined
   >(undefined);
+
+  // Document Scanner state (mobile/tablet only)
+  const [scannerDocId, setScannerDocId] = useState<string | null>(null);
 
   // Toast queue
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
@@ -102,7 +112,10 @@ export default function App() {
   };
 
   const ingestPdfEntries = useCallback(
-    async (entries: Array<{ name: string; bytes: Uint8Array }>) => {
+    async (
+      entries: Array<{ name: string; bytes: Uint8Array }>,
+      targetTab?: AppTab
+    ) => {
       if (entries.length === 0) return;
       setIsLoadingFiles(true);
 
@@ -143,10 +156,17 @@ export default function App() {
 
       setDocs((prev) => [...prev, ...newItems]);
       setActiveDocId((current) => current ?? newItems[0].id);
-      if (newItems.length > 1) {
+
+      if (targetTab) {
+        setActiveTab(targetTab);
+        setActiveDocId(newItems[0].id);
+      } else if (activeTab === 'split' || activeTab === 'merge') {
+        // Keep the user inside Split or Merge when adding files from those tabs
+        setActiveDocId((curr) => curr ?? newItems[0].id);
+      } else if (newItems.length > 1) {
         setActiveTab('batch');
         pushToast(
-          `Loaded ${newItems.length} PDFs (${detectedCount} signature lines auto-located).`,
+          `Loaded ${newItems.length} PDFs (${detectedCount} signature lines located).`,
           'success'
         );
       } else {
@@ -156,14 +176,14 @@ export default function App() {
         pushToast(
           fCount > 0
             ? `Located ${fCount} signature ${fCount === 1 ? 'line' : 'lines'}.`
-            : 'No selectable signature label found — tap Place Line to set it.',
+            : 'No selectable signature label found — tap Place Line.',
           fCount > 0 ? 'success' : 'warning'
         );
       }
 
       setIsLoadingFiles(false);
     },
-    [pushToast]
+    [activeTab, pushToast]
   );
 
   const handleFilesSelected = async (fileList: FileList | null) => {
@@ -334,14 +354,11 @@ export default function App() {
 
       if (skippedCount > 0) {
         pushToast(
-          `Signed ${signedCount} PDFs. ${skippedCount} need manual line placement.`,
+          `Signed ${signedCount} PDFs. ${skippedCount} need manual placement.`,
           'warning'
         );
       } else {
-        pushToast(
-          `Signed all ${signedCount} PDFs simultaneously.`,
-          'success'
-        );
+        pushToast(`Signed all ${signedCount} PDFs simultaneously.`, 'success');
       }
     } finally {
       setIsBatchProcessing(false);
@@ -412,7 +429,6 @@ export default function App() {
             f.id === fieldId ? { ...f, ...patch } : f
           );
           if (d.signature) {
-            // Re-stamp live against original bytes in background
             applySignatureToPdf(d.originalBytes, nextFields, d.signature).then(
               (rebuilt) => {
                 setDocs((latest) =>
@@ -468,6 +484,78 @@ export default function App() {
     pushToast('Signature line placed. Tap the button to sign.', 'success');
   };
 
+  /**
+   * Merges an uploaded PDF attachment or freshly scanned camera PDF directly
+   * onto the end of the currently open PDF document.
+   */
+  const attachBytesToDocument = async (
+    docId: string,
+    attachmentBytes: Uint8Array,
+    label: string
+  ) => {
+    const target = docs.find((d) => d.id === docId);
+    if (!target) return;
+
+    try {
+      const baseBytes = target.signedBytes ?? target.originalBytes;
+      const { bytes: mergedBytes, pageCount, addedPages } =
+        await appendPdfAttachment(baseBytes, attachmentBytes);
+
+      setDocs((prev) =>
+        prev.map((d) =>
+          d.id === docId
+            ? {
+                ...d,
+                originalBytes: mergedBytes,
+                signedBytes: d.signedBytes ? mergedBytes : undefined,
+                size: mergedBytes.byteLength,
+                pageCount,
+              }
+            : d
+        )
+      );
+
+      pushToast(
+        `Attached ${label} (+${addedPages} ${addedPages === 1 ? 'page' : 'pages'}).`,
+        'success'
+      );
+    } catch {
+      pushToast(`Failed to attach ${label}.`, 'error');
+    }
+  };
+
+  const handleAttachPdfFile = async (docId: string, file: File) => {
+    const buf = await file.arrayBuffer();
+    await attachBytesToDocument(docId, new Uint8Array(buf), file.name);
+  };
+
+  const handleScannerAttach = async (pdfBytes: Uint8Array, pageCount: number) => {
+    const targetId = scannerDocId;
+    setScannerDocId(null);
+    if (!targetId) return;
+    await attachBytesToDocument(
+      targetId,
+      pdfBytes,
+      `scanned document (${pageCount}p)`
+    );
+  };
+
+  const handleSplitOutputs = async (
+    outputs: GeneratedPdfOutput[],
+    openFirst: boolean
+  ) => {
+    if (openFirst && outputs.length > 0) {
+      await ingestPdfEntries([outputs[0]], 'viewer');
+    }
+  };
+
+  const handleMergeComplete = async (merged: {
+    name: string;
+    bytes: Uint8Array;
+  }) => {
+    await ingestPdfEntries([merged], 'viewer');
+  };
+
   const handleSaveDoc = (doc: PdfDocItem) => {
     const bytes = doc.signedBytes ?? doc.originalBytes;
     const outName = doc.signedBytes ? getSignedFileName(doc.name) : doc.name;
@@ -498,10 +586,7 @@ export default function App() {
     const target = signedDocs.length > 0 ? signedDocs : docs;
     const outcome = await shareMultiplePdfs(target);
     if (outcome === 'zipped') {
-      pushToast(
-        `Saved ${target.length} PDFs as ZIP for sharing.`,
-        'info'
-      );
+      pushToast(`Saved ${target.length} PDFs as ZIP for sharing.`, 'info');
     } else if (outcome === 'shared') {
       pushToast(`Shared ${target.length} PDFs.`, 'success');
     }
@@ -540,7 +625,7 @@ export default function App() {
 
   return (
     <div
-      className="h-dvh flex flex-col bg-[#F4F6F9] text-slate-900 overflow-hidden"
+      className="h-dvh w-full flex flex-col bg-[#F4F6F9] text-slate-900 overflow-hidden"
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
@@ -555,58 +640,62 @@ export default function App() {
         onChange={(e) => handleFilesSelected(e.target.files)}
       />
 
-      {/* Top Bar (3-zone contract on desktop, compact 52px on mobile) */}
-      <header className="h-[52px] sm:h-[60px] bg-white border-b border-slate-200 px-4 sm:px-6 flex items-center justify-between gap-4 sm:gap-8 shrink-0 z-30 pt-safe">
+      {/* Top Bar — Safe-area padded for Android notification bar & notch */}
+      <header className="bg-white border-b border-slate-200 px-3.5 sm:px-6 pb-2.5 safe-top safe-left safe-right flex items-center justify-between gap-3 sm:gap-6 shrink-0 z-30 min-h-[54px]">
         <button
           type="button"
           onClick={() => setActiveTab('viewer')}
-          className="text-base sm:text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0 cursor-pointer"
-          style={{ fontFamily: 'var(--font-display)' }}
+          className="flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
         >
-          SignFlow
+          <img
+            src={APP_LOGO_URL}
+            alt="PDF reader/editor logo"
+            className="w-8 h-8 sm:w-9 sm:h-9 object-contain shrink-0"
+          />
+          <span
+            className="text-sm sm:text-base font-bold tracking-tight text-slate-900"
+            style={{ fontFamily: 'var(--font-display)' }}
+          >
+            PDF reader/editor
+          </span>
         </button>
 
         {/* Desktop navigation links */}
         <nav
           aria-label="Primary navigation"
-          className="hidden md:flex items-center gap-6 text-sm font-medium"
+          className="hidden md:flex items-center gap-5 text-sm font-medium"
         >
-          <button
-            type="button"
-            onClick={() => setActiveTab('viewer')}
-            className={`whitespace-nowrap shrink-0 py-1 border-b-2 transition-colors cursor-pointer ${
-              activeTab === 'viewer'
-                ? 'border-[#1E40AF] text-slate-900'
-                : 'border-transparent text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            Viewer
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('batch')}
-            className={`whitespace-nowrap shrink-0 py-1 border-b-2 transition-colors cursor-pointer tabular-nums ${
-              activeTab === 'batch'
-                ? 'border-[#1E40AF] text-slate-900'
-                : 'border-transparent text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            Batch Queue{docs.length > 0 ? ` (${docs.length})` : ''}
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('saved')}
-            className={`whitespace-nowrap shrink-0 py-1 border-b-2 transition-colors cursor-pointer tabular-nums ${
-              activeTab === 'saved'
-                ? 'border-[#1E40AF] text-slate-900'
-                : 'border-transparent text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            Saved Signatures{savedProfiles.length > 0 ? ` (${savedProfiles.length})` : ''}
-          </button>
+          {(
+            [
+              { id: 'viewer', label: 'Viewer' },
+              {
+                id: 'batch',
+                label: `Batch${docs.length > 0 ? ` (${docs.length})` : ''}`,
+              },
+              { id: 'split', label: 'Split' },
+              { id: 'merge', label: 'Merge' },
+              {
+                id: 'saved',
+                label: `Saved${savedProfiles.length > 0 ? ` (${savedProfiles.length})` : ''}`,
+              },
+            ] as Array<{ id: AppTab; label: string }>
+          ).map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setActiveTab(item.id)}
+              className={`whitespace-nowrap shrink-0 py-1 border-b-2 transition-colors cursor-pointer tabular-nums ${
+                activeTab === item.id
+                  ? 'border-[#DC2626] text-slate-900'
+                  : 'border-transparent text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              {item.label}
+            </button>
+          ))}
         </nav>
 
-        {/* Single primary action (+ optional PWA install button when prompt is available) */}
+        {/* Right actions */}
         <div className="flex items-center gap-2 shrink-0">
           <div className="hidden sm:block">
             <PWAInstallButton compact />
@@ -614,7 +703,7 @@ export default function App() {
           <button
             type="button"
             onClick={triggerUpload}
-            className="min-h-[38px] sm:min-h-[40px] inline-flex items-center gap-1.5 rounded-lg bg-[#1E40AF] px-3.5 text-xs sm:text-sm font-semibold text-white hover:bg-[#1D3A9A] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="min-h-[38px] sm:min-h-[40px] inline-flex items-center gap-1.5 rounded-lg bg-[#DC2626] px-3 sm:px-3.5 text-xs sm:text-sm font-semibold text-white hover:bg-[#B91C1C] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Upload className="w-4 h-4" />
             <span>Upload PDF</span>
@@ -622,9 +711,26 @@ export default function App() {
         </div>
       </header>
 
-      {/* Main Content Area */}
-      <main className="flex-1 min-h-0 flex overflow-hidden pb-[58px] md:pb-0">
-        {activeTab === 'saved' ? (
+      {/* Main Content Area — padded cleanly above mobile bottom bar & home indicator */}
+      <main className="flex-1 min-h-0 flex overflow-hidden mobile-content-pad safe-left safe-right">
+        {activeTab === 'split' ? (
+          <SplitPdfView
+            docs={docs}
+            activeDoc={activeDoc}
+            onSelectDoc={(docId) => setActiveDocId(docId)}
+            onUploadClick={triggerUpload}
+            onOutputsGenerated={handleSplitOutputs}
+            onNotify={pushToast}
+          />
+        ) : activeTab === 'merge' ? (
+          <MergePdfView
+            docs={docs}
+            onUploadClick={triggerUpload}
+            onRemoveDoc={handleRemoveDoc}
+            onMergeComplete={handleMergeComplete}
+            onNotify={pushToast}
+          />
+        ) : activeTab === 'saved' ? (
           <div className="flex-1 overflow-y-auto">
             <SavedSignaturesView
               profiles={savedProfiles}
@@ -693,20 +799,27 @@ export default function App() {
             <div className="max-w-5xl mx-auto px-4 sm:px-6 py-8 sm:py-14">
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
                 <div className="lg:col-span-7 space-y-5">
+                  <div className="flex items-center gap-3">
+                    <img
+                      src={APP_LOGO_URL}
+                      alt="PDF reader/editor"
+                      className="w-12 h-12 object-contain"
+                    />
+                    <span className="text-sm font-semibold text-slate-600">
+                      PDF reader/editor
+                    </span>
+                  </div>
+
                   <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-slate-900 leading-[1.15] [text-wrap:balance]">
-                    Locate, sign, and batch-complete PDF acknowledgments.
+                    Read, sign, split, merge, and scan PDFs on any device.
                   </h1>
                   <p className="text-base text-slate-600 leading-relaxed max-w-xl">
-                    Open one or multiple PDFs at once. SignFlow locates{' '}
+                    Open one or multiple PDFs at once. Automatically locate{' '}
                     <span className="font-medium text-slate-900">
                       End User&rsquo;s Name &amp; Signature
                     </span>{' '}
-                    above the underline, centers your signature below{' '}
-                    <span className="font-medium text-slate-900">
-                      Acknowledged By:
-                    </span>
-                    , and shrinks long names automatically so they never cross
-                    the line.
+                    above the underline, attach extra PDFs or scanned pages, and
+                    share signed files directly to any app.
                   </p>
 
                   <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 pt-2">
@@ -714,7 +827,7 @@ export default function App() {
                       type="button"
                       onClick={triggerUpload}
                       disabled={isLoadingFiles}
-                      className="min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#1E40AF] px-6 text-sm font-semibold text-white hover:bg-[#1D3A9A] active:scale-[0.99] transition cursor-pointer"
+                      className="min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#DC2626] px-6 text-sm font-semibold text-white hover:bg-[#B91C1C] active:scale-[0.99] transition cursor-pointer"
                     >
                       <Upload className="w-4 h-4" />
                       {isLoadingFiles ? 'Scanning PDFs...' : 'Upload PDF Files'}
@@ -725,7 +838,7 @@ export default function App() {
                       disabled={isLoadingFiles}
                       className="min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-5 text-sm font-medium text-slate-800 hover:bg-slate-50 transition cursor-pointer"
                     >
-                      <Layers className="w-4 h-4 text-[#1E40AF]" />
+                      <Layers className="w-4 h-4 text-[#DC2626]" />
                       Try 3 Sample Forms
                     </button>
                   </div>
@@ -737,26 +850,25 @@ export default function App() {
                   <div className="pt-4 border-t border-slate-200 grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs text-slate-600">
                     <div>
                       <div className="font-semibold text-slate-900 mb-0.5">
-                        Auto-locate line
+                        Auto-locate &amp; batch sign
                       </div>
-                      Places a sign button directly above the underline.
+                      Signs one or multiple PDFs simultaneously.
                     </div>
                     <div>
                       <div className="font-semibold text-slate-900 mb-0.5">
-                        Batch signing
+                        Split &amp; merge PDFs
                       </div>
-                      Apply one saved signature to multiple PDFs simultaneously.
+                      Extract page ranges or reorder and combine files.
                     </div>
                     <div>
                       <div className="font-semibold text-slate-900 mb-0.5">
-                        Save &amp; share
+                        Scan &amp; attach
                       </div>
-                      Works offline and shares directly to any Android app.
+                      Attach PDFs or scan paper pages on mobile &amp; tablet.
                     </div>
                   </div>
                 </div>
 
-                {/* Right column: crisp live preview of the centered signature placement */}
                 <div className="lg:col-span-5">
                   <div className="rounded-2xl bg-white border border-slate-200 p-5 sm:p-6 space-y-4">
                     <div className="space-y-2">
@@ -773,7 +885,7 @@ export default function App() {
                     />
 
                     <p className="text-xs text-slate-500 text-center">
-                      Long names auto-scale to fit neatly within the underline.
+                      Long names auto-scale to stay neatly inside the underline.
                     </p>
                   </div>
                 </div>
@@ -783,16 +895,15 @@ export default function App() {
         ) : (
           /* Active PDF Viewer + Desktop Queue Sidebar */
           <div className="flex-1 min-h-0 flex overflow-hidden">
-            {/* Desktop sidebar for switching between multiple open PDFs */}
             <aside className="hidden lg:flex w-72 shrink-0 flex-col bg-white border-r border-slate-200">
               <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between gap-2">
-                <div className="text-xs font-semibold text-slate-700 tabular-nums">
+                <div className="text-xs font-semibold text-slate-700 tabular-nums whitespace-nowrap">
                   Open PDFs ({docs.length})
                 </div>
                 <button
                   type="button"
                   onClick={triggerUpload}
-                  className="text-xs font-medium text-[#1E40AF] hover:underline cursor-pointer"
+                  className="text-xs font-semibold text-[#DC2626] hover:underline cursor-pointer whitespace-nowrap"
                 >
                   + Add
                 </button>
@@ -804,8 +915,8 @@ export default function App() {
                   return (
                     <div
                       key={item.id}
-                      className={`group flex items-center gap-2.5 px-3 py-2.5 transition-colors ${
-                        selected ? 'bg-blue-50/70' : 'hover:bg-slate-50'
+                      className={`group flex items-center gap-2.5 px-4 py-2.5 transition-colors ${
+                        selected ? 'bg-red-50/60' : 'hover:bg-slate-50'
                       }`}
                     >
                       <button
@@ -819,7 +930,7 @@ export default function App() {
                           ) : item.fields.length === 0 ? (
                             <AlertCircle className="w-4 h-4 text-amber-600" />
                           ) : (
-                            <FileText className="w-4 h-4 text-[#1E40AF]" />
+                            <FileText className="w-4 h-4 text-[#DC2626]" />
                           )}
                         </div>
                         <div className="min-w-0 flex-1">
@@ -849,7 +960,6 @@ export default function App() {
                 })}
               </div>
 
-              {/* Batch sidebar actions */}
               {(docs.length > 1 || signedCount > 0) && (
                 <div className="p-3 border-t border-slate-200 bg-slate-50/70 space-y-2">
                   {docs.length > 1 && (
@@ -857,7 +967,7 @@ export default function App() {
                       type="button"
                       onClick={handleOpenBatchSignSheet}
                       disabled={isBatchProcessing}
-                      className="w-full min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#1E40AF] px-3 text-xs font-semibold text-white hover:bg-[#1D3A9A] disabled:opacity-50 cursor-pointer"
+                      className="w-full min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#DC2626] px-3 text-xs font-semibold text-white hover:bg-[#B91C1C] disabled:opacity-50 cursor-pointer"
                     >
                       <Layers className="w-3.5 h-3.5" />
                       Batch Sign All ({docs.length})
@@ -887,7 +997,6 @@ export default function App() {
               )}
             </aside>
 
-            {/* Primary PDF Viewer Pane */}
             <div className="flex-1 min-w-0 min-h-0">
               <PdfViewerPane
                 doc={activeDoc}
@@ -897,6 +1006,8 @@ export default function App() {
                 onSaveDoc={handleSaveDoc}
                 onShareDoc={handleShareDoc}
                 onRescanDoc={handleRescanDoc}
+                onAttachPdfFile={handleAttachPdfFile}
+                onOpenDocumentScanner={(docId) => setScannerDocId(docId)}
                 onUpdateField={handleUpdateField}
                 onPlaceManualField={handlePlaceManualField}
               />
@@ -905,57 +1016,50 @@ export default function App() {
         )}
       </main>
 
-      {/* Mobile Bottom Tab Bar (56px height — stays under 15% total sticky cap with 52px top bar) */}
+      {/* Mobile Bottom Navigation Bar — clears Android gesture/home bar via safe-bottom */}
       <nav
         aria-label="Mobile navigation"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-30 h-[56px] pb-safe bg-white/95 backdrop-blur-md border-t border-slate-200 grid grid-cols-3"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-30 bg-white/95 backdrop-blur-md border-t border-slate-200 safe-bottom safe-left safe-right grid grid-cols-5"
       >
-        <button
-          type="button"
-          onClick={() => setActiveTab('viewer')}
-          className={`flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
-            activeTab === 'viewer' ? 'text-[#1E40AF]' : 'text-slate-500'
-          }`}
-        >
-          <FileText className="w-5 h-5" />
-          <span className="text-[10px] font-medium">Viewer</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveTab('batch')}
-          className={`flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
-            activeTab === 'batch' ? 'text-[#1E40AF]' : 'text-slate-500'
-          }`}
-        >
-          <Layers className="w-5 h-5" />
-          <span className="text-[10px] font-medium tabular-nums">
-            Batch{docs.length > 0 ? ` (${docs.length})` : ''}
-          </span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveTab('saved')}
-          className={`flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
-            activeTab === 'saved' ? 'text-[#1E40AF]' : 'text-slate-500'
-          }`}
-        >
-          <BookmarkCheck className="w-5 h-5" />
-          <span className="text-[10px] font-medium">Saved</span>
-        </button>
+        {(
+          [
+            { id: 'viewer', label: 'Viewer', icon: FileText },
+            { id: 'batch', label: 'Batch', icon: Layers },
+            { id: 'split', label: 'Split', icon: Scissors },
+            { id: 'merge', label: 'Merge', icon: Combine },
+            { id: 'saved', label: 'Saved', icon: BookmarkCheck },
+          ] as const
+        ).map((tab) => {
+          const Icon = tab.icon;
+          const active = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setActiveTab(tab.id)}
+              className={`min-h-[54px] pt-1.5 pb-1 flex flex-col items-center justify-center gap-0.5 cursor-pointer transition-colors ${
+                active ? 'text-[#DC2626]' : 'text-slate-500'
+              }`}
+            >
+              <Icon className="w-5 h-5" />
+              <span className="text-[10px] font-medium leading-tight">
+                {tab.label}
+              </span>
+            </button>
+          );
+        })}
       </nav>
 
       {/* Drag & drop overlay */}
       {isDragging && (
-        <div className="pointer-events-none fixed inset-0 z-50 bg-[#1E40AF]/10 backdrop-blur-[2px] flex items-center justify-center p-6">
-          <div className="rounded-2xl bg-white border-2 border-dashed border-[#1E40AF] px-8 py-6 text-center shadow-xl">
-            <Upload className="w-8 h-8 text-[#1E40AF] mx-auto mb-2" />
+        <div className="pointer-events-none fixed inset-0 z-50 bg-[#DC2626]/10 backdrop-blur-[2px] flex items-center justify-center p-6">
+          <div className="rounded-2xl bg-white border-2 border-dashed border-[#DC2626] px-8 py-6 text-center shadow-xl">
+            <Upload className="w-8 h-8 text-[#DC2626] mx-auto mb-2" />
             <div className="text-base font-semibold text-slate-900">
               Drop PDF files to open
             </div>
             <div className="text-xs text-slate-500 mt-1">
-              Drop multiple files to batch sign them together
+              Drop multiple files to sign or merge together
             </div>
           </div>
         </div>
@@ -993,14 +1097,21 @@ export default function App() {
         onSaveProfileOnly={handleSaveProfileOnly}
       />
 
+      {/* OneDrive-style Mobile/Tablet Document Scanner */}
+      <DocumentScannerModal
+        open={scannerDocId !== null}
+        onClose={() => setScannerDocId(null)}
+        onAttachPdf={(bytes, pageCount) => void handleScannerAttach(bytes, pageCount)}
+      />
+
       {/* Offline status indicator */}
       <OfflineIndicator />
 
-      {/* Toast notifications */}
+      {/* Toast notifications — positioned cleanly above bottom bar & home indicator */}
       {toasts.length > 0 && (
         <div
           aria-live="polite"
-          className="fixed bottom-16 md:bottom-5 left-1/2 -translate-x-1/2 z-50 flex flex-col items-center gap-2 w-[calc(100%-2rem)] max-w-md pointer-events-none"
+          className="toast-offset fixed left-1/2 -translate-x-1/2 z-50 flex flex-col items-center gap-2 w-[calc(100%-2rem)] max-w-md pointer-events-none"
         >
           {toasts.map((toast) => (
             <div

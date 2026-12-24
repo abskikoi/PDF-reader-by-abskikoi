@@ -52,7 +52,7 @@ export const BatchQueueView: React.FC<BatchQueueViewProps> = ({
   if (docs.length === 0) {
     return (
       <div className="max-w-2xl mx-auto px-4 py-12 text-center">
-        <div className="w-12 h-12 mx-auto rounded-2xl bg-blue-50 text-[#1E40AF] flex items-center justify-center mb-4">
+        <div className="w-12 h-12 mx-auto rounded-2xl bg-red-50 text-[#DC2626] flex items-center justify-center mb-4">
           <Layers className="w-6 h-6" />
         </div>
         <h2 className="text-xl font-semibold text-slate-900">
@@ -67,7 +67,7 @@ export const BatchQueueView: React.FC<BatchQueueViewProps> = ({
           <button
             type="button"
             onClick={onUploadClick}
-            className="w-full sm:w-auto min-h-[46px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#1E40AF] px-5 text-sm font-semibold text-white hover:bg-[#1D3A9A] cursor-pointer"
+            className="w-full sm:w-auto min-h-[46px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#DC2626] px-5 text-sm font-semibold text-white hover:bg-[#B91C1C] cursor-pointer"
           >
             <Upload className="w-4 h-4" />
             Upload Multiple PDFs
@@ -122,7 +122,7 @@ export const BatchQueueView: React.FC<BatchQueueViewProps> = ({
             type="button"
             onClick={onOpenBatchSignSheet}
             disabled={isBatchProcessing}
-            className="min-h-[42px] inline-flex items-center gap-2 rounded-xl bg-[#1E40AF] px-4 text-sm font-semibold text-white hover:bg-[#1D3A9A] disabled:opacity-50 cursor-pointer whitespace-nowrap"
+            className="min-h-[42px] inline-flex items-center gap-2 rounded-xl bg-[#DC2626] px-4 text-sm font-semibold text-white hover:bg-[#B91C1C] disabled:opacity-50 cursor-pointer whitespace-nowrap"
           >
             <Layers className="w-4 h-4" />
             {isBatchProcessing
@@ -184,7 +184,7 @@ export const BatchQueueView: React.FC<BatchQueueViewProps> = ({
                       ? 'bg-emerald-50 text-emerald-700'
                       : needsManual
                       ? 'bg-amber-50 text-amber-700'
-                      : 'bg-blue-50 text-[#1E40AF]'
+                      : 'bg-red-50 text-[#DC2626]'
                   }`}
                 >
                   {isSigned ? (
@@ -216,7 +216,7 @@ export const BatchQueueView: React.FC<BatchQueueViewProps> = ({
                         Tap to place signature line
                       </span>
                     ) : (
-                      <span className="text-[#1E40AF]">
+                      <span className="text-[#DC2626]">
                         Found on page {doc.fields[0].pageIndex + 1}
                       </span>
                     )}
@@ -243,7 +243,7 @@ export const BatchQueueView: React.FC<BatchQueueViewProps> = ({
                 <button
                   type="button"
                   onClick={() => onShareDoc(doc)}
-                  className="min-h-[38px] min-w-[38px] inline-flex items-center justify-center rounded-lg text-[#1E40AF] hover:bg-blue-50 cursor-pointer"
+                  className="min-h-[38px] min-w-[38px] inline-flex items-center justify-center rounded-lg text-[#DC2626] hover:bg-red-50 cursor-pointer"
                   aria-label={`Share ${doc.name}`}
                 >
                   <Share2 className="w-4 h-4" />
@@ -276,7 +276,7 @@ export const BatchQueueView: React.FC<BatchQueueViewProps> = ({
           <button
             type="button"
             onClick={onShareAll}
-            className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#1E40AF] px-4 text-sm font-semibold text-white hover:bg-[#1D3A9A] cursor-pointer"
+            className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#DC2626] px-4 text-sm font-semibold text-white hover:bg-[#B91C1C] cursor-pointer"
           >
             <Share2 className="w-4 h-4" />
             Share Signed Files ({signedCount})

@@ -488,7 +488,7 @@ export const SignatureSheet: React.FC<SignatureSheetProps> = ({
                       onClick={() => handleSelectSavedProfile(profile)}
                       className={`shrink-0 flex items-center gap-2.5 px-3 py-2 rounded-xl border text-left transition-colors cursor-pointer min-h-[44px] ${
                         isActive
-                          ? 'border-[#1E40AF] bg-blue-50/70'
+                          ? 'border-[#DC2626] bg-red-50/70'
                           : 'border-slate-200 bg-white hover:bg-slate-50'
                       }`}
                     >
@@ -502,7 +502,7 @@ export const SignatureSheet: React.FC<SignatureSheetProps> = ({
                           {profile.name}
                         </div>
                         {profile.isDefault && (
-                          <div className="text-[10px] text-[#1E40AF]">
+                          <div className="text-[10px] text-[#DC2626]">
                             Default
                           </div>
                         )}
@@ -531,7 +531,7 @@ export const SignatureSheet: React.FC<SignatureSheetProps> = ({
                 setErrorMsg('');
               }}
               placeholder="e.g. Maria Clara Santos"
-              className="w-full min-h-[44px] rounded-xl border border-slate-300 bg-white px-3.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#1E40AF] focus:outline-none focus:ring-2 focus:ring-blue-100"
+              className="w-full min-h-[44px] rounded-xl border border-slate-300 bg-white px-3.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#DC2626] focus:outline-none focus:ring-2 focus:ring-red-100"
               autoComplete="name"
             />
             <p className="mt-1 text-[11px] text-slate-500">
@@ -563,7 +563,7 @@ export const SignatureSheet: React.FC<SignatureSheetProps> = ({
                   onClick={() => setInkColor('#1D4ED8')}
                   className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-medium cursor-pointer border transition-colors ${
                     inkColor === '#1D4ED8'
-                      ? 'border-[#1E40AF] bg-[#1E40AF] text-white'
+                      ? 'border-[#1D4ED8] bg-[#1D4ED8] text-white'
                       : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
                   }`}
                 >
@@ -646,7 +646,7 @@ export const SignatureSheet: React.FC<SignatureSheetProps> = ({
                 type="checkbox"
                 checked={saveForFuture}
                 onChange={(e) => setSaveForFuture(e.target.checked)}
-                className="w-4 h-4 rounded border-slate-300 text-[#1E40AF] focus:ring-[#1E40AF] accent-[#1E40AF]"
+                className="w-4 h-4 rounded border-slate-300 text-[#DC2626] focus:ring-[#DC2626] accent-[#DC2626]"
               />
               <span className="text-sm text-slate-700">
                 Save Name &amp; Signature for future use
@@ -670,7 +670,7 @@ export const SignatureSheet: React.FC<SignatureSheetProps> = ({
                 const payload = buildPayload();
                 if (payload && onSaveProfileOnly) onSaveProfileOnly(payload);
               }}
-              className="w-full min-h-[46px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#1E40AF] px-4 text-sm font-semibold text-white hover:bg-[#1D3A9A] active:scale-[0.99] transition cursor-pointer"
+              className="w-full min-h-[46px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#DC2626] px-4 text-sm font-semibold text-white hover:bg-[#B91C1C] active:scale-[0.99] transition cursor-pointer"
             >
               <Check className="w-4 h-4" />
               Save Signature Profile
@@ -683,7 +683,7 @@ export const SignatureSheet: React.FC<SignatureSheetProps> = ({
                   const payload = buildPayload();
                   if (payload && onApplyAll) onApplyAll(payload, saveForFuture);
                 }}
-                className="flex-1 min-h-[46px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#1E40AF] px-4 text-sm font-semibold text-white hover:bg-[#1D3A9A] active:scale-[0.99] transition cursor-pointer whitespace-nowrap"
+                className="flex-1 min-h-[46px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#DC2626] px-4 text-sm font-semibold text-white hover:bg-[#B91C1C] active:scale-[0.99] transition cursor-pointer whitespace-nowrap"
               >
                 <Layers className="w-4 h-4" />
                 Apply to All {openPdfCount} PDFs
@@ -711,7 +711,7 @@ export const SignatureSheet: React.FC<SignatureSheetProps> = ({
                     onApplySingle(payload, saveForFuture);
                   }
                 }}
-                className="flex-1 min-h-[46px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#1E40AF] px-4 text-sm font-semibold text-white hover:bg-[#1D3A9A] active:scale-[0.99] transition cursor-pointer whitespace-nowrap"
+                className="flex-1 min-h-[46px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#DC2626] px-4 text-sm font-semibold text-white hover:bg-[#B91C1C] active:scale-[0.99] transition cursor-pointer whitespace-nowrap"
               >
                 <Check className="w-4 h-4" />
                 Apply Signature
@@ -723,7 +723,7 @@ export const SignatureSheet: React.FC<SignatureSheetProps> = ({
                     const payload = buildPayload();
                     if (payload) onApplyAll(payload, saveForFuture);
                   }}
-                  className="sm:flex-none min-h-[46px] inline-flex items-center justify-center gap-2 rounded-xl border border-[#1E40AF] bg-blue-50 px-4 text-sm font-semibold text-[#1E40AF] hover:bg-blue-100 cursor-pointer whitespace-nowrap"
+                  className="sm:flex-none min-h-[46px] inline-flex items-center justify-center gap-2 rounded-xl border border-[#DC2626] bg-red-50 px-4 text-sm font-semibold text-[#DC2626] hover:bg-red-100 cursor-pointer whitespace-nowrap"
                 >
                   <Layers className="w-4 h-4" />
                   Apply to All ({openPdfCount})

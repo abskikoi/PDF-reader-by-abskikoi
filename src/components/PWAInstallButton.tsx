@@ -18,9 +18,9 @@ export const PWAInstallButton: React.FC<{ compact?: boolean }> = ({
         className={`inline-flex items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer min-h-[40px] ${
           compact ? 'px-3 text-xs font-medium' : 'px-3.5 text-sm font-medium'
         }`}
-        aria-label="Install SignFlow App"
+        aria-label="Install PDF reader/editor App"
       >
-        <Download className="w-4 h-4 text-[#1E40AF]" />
+        <Download className="w-4 h-4 text-[#DC2626]" />
         <span>Install App</span>
       </button>
     );
@@ -34,7 +34,7 @@ export const PWAInstallButton: React.FC<{ compact?: boolean }> = ({
           onClick={() => setShowIOSGuide(true)}
           className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer min-h-[40px]"
         >
-          <Download className="w-3.5 h-3.5 text-[#1E40AF]" />
+          <Download className="w-3.5 h-3.5 text-[#DC2626]" />
           <span>Install</span>
         </button>
 
@@ -49,7 +49,7 @@ export const PWAInstallButton: React.FC<{ compact?: boolean }> = ({
             >
               <div className="flex items-center justify-between mb-3">
                 <h3 className="text-base font-semibold text-slate-900">
-                  Add SignFlow to Home Screen
+                  Add PDF reader/editor to Home Screen
                 </h3>
                 <button
                   type="button"
@@ -64,7 +64,7 @@ export const PWAInstallButton: React.FC<{ compact?: boolean }> = ({
                 Tap the <strong className="text-slate-900">Share</strong> button in
                 Safari, then choose{' '}
                 <strong className="text-slate-900">Add to Home Screen</strong> to
-                install SignFlow for offline signing.
+                install PDF reader/editor for offline signing.
               </p>
               <button
                 type="button"

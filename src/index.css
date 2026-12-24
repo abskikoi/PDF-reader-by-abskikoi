@@ -8,7 +8,11 @@
 
 @layer base {
   html,
-  body {
+  body,
+  #root {
+    height: 100%;
+    width: 100%;
+    overflow: hidden;
     font-family: var(--font-sans);
     background-color: #f4f6f9;
     color: #0f172a;
@@ -23,12 +27,49 @@
   }
 }
 
+/* Safe-area spacing for Android status bar, notches, and bottom home/gesture bars */
+.safe-top {
+  padding-top: max(0.35rem, env(safe-area-inset-top, 0px));
+}
+
+.safe-bottom {
+  padding-bottom: max(0.35rem, env(safe-area-inset-bottom, 0px));
+}
+
+.safe-left {
+  padding-left: env(safe-area-inset-left, 0px);
+}
+
+.safe-right {
+  padding-right: env(safe-area-inset-right, 0px);
+}
+
 .pb-safe {
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 
 .pt-safe {
   padding-top: env(safe-area-inset-top, 0px);
+}
+
+.mobile-content-pad {
+  padding-bottom: calc(64px + env(safe-area-inset-bottom, 0px));
+}
+
+@media (min-width: 768px) {
+  .mobile-content-pad {
+    padding-bottom: 0px;
+  }
+}
+
+.toast-offset {
+  bottom: calc(74px + env(safe-area-inset-bottom, 0px));
+}
+
+@media (min-width: 768px) {
+  .toast-offset {
+    bottom: 20px;
+  }
 }
 
 .signature-canvas {

@@ -13,6 +13,7 @@ export default defineConfig(() => {
       VitePWA({
         registerType: 'autoUpdate',
         includeAssets: [
+          'assets/aistudio/pdf_cffb1117.png',
           'icon.svg',
           'apple-touch-icon.png',
           'pwa-192x192.png',
@@ -21,17 +22,23 @@ export default defineConfig(() => {
         ],
         manifest: {
           id: '/',
-          name: 'SignFlow PDF Signer',
-          short_name: 'SignFlow',
+          name: 'PDF reader/editor',
+          short_name: 'PDF Editor',
           description:
-            'Upload, view, auto-locate End User Name & Signature fields, batch sign multiple PDFs, save signatures, and share to any app.',
-          theme_color: '#1E40AF',
+            'Upload, view, sign, split, merge, scan documents, attach PDFs, and share to any app.',
+          theme_color: '#DC2626',
           background_color: '#F4F6F9',
           display: 'standalone',
           orientation: 'any',
           start_url: '/',
           scope: '/',
           icons: [
+            {
+              src: '/assets/aistudio/pdf_cffb1117.png',
+              sizes: '512x512',
+              type: 'image/png',
+              purpose: 'any',
+            },
             {
               src: '/pwa-192x192.png',
               sizes: '192x192',
@@ -91,9 +98,6 @@ export default defineConfig(() => {
           type: 'module',
         },
       }),
-      // Copies src/assets into dist/ so root-relative URLs like
-      // "/src/assets/images/..." (e.g. generate_image output) still resolve
-      // in production builds. Do not remove.
       {
         name: 'copy-unbundled-src-assets',
         apply: 'build',

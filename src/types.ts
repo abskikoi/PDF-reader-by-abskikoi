@@ -64,7 +64,7 @@ export interface SavedSignatureProfile {
   createdAt: number;
 }
 
-export type AppTab = 'viewer' | 'batch' | 'saved';
+export type AppTab = 'viewer' | 'batch' | 'split' | 'merge' | 'saved';
 
 export interface ToastMessage {
   id: string;
