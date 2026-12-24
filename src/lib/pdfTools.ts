@@ -1,6 +1,7 @@
 import JSZip from 'jszip';
 import { PDFDocument } from 'pdf-lib';
 import { downloadBlob, openPdfDocument } from './pdfEngine';
+import { sanitizeFileName } from './security';
 
 export interface SplitRange {
   id: string;
@@ -75,7 +76,8 @@ export async function renderAllPageThumbnails(
 }
 
 function stripPdfExt(name: string): string {
-  return name.replace(/\.pdf$/i, '') || 'document';
+  const safe = sanitizeFileName(name, 'document.pdf');
+  return safe.replace(/\.pdf$/i, '') || 'document';
 }
 
 /**

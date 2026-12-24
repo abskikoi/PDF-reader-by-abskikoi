@@ -8,6 +8,11 @@ import {
   PdfDocItem,
   SignatureField,
 } from '../types';
+import {
+  computeSha256Hex,
+  MAX_PDF_PAGES,
+  sanitizeFileName,
+} from './security';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
@@ -290,6 +295,10 @@ export async function scanPdfForSignatureFields(
 ): Promise<{ pageCount: number; fields: SignatureField[] }> {
   const { doc, destroy } = await openPdfDocument(bytes);
   const pageCount = doc.numPages;
+  if (pageCount > MAX_PDF_PAGES) {
+    await destroy();
+    throw new Error(`PDF exceeds the ${MAX_PDF_PAGES}-page safety limit.`);
+  }
   const detected: SignatureField[] = [];
 
   try {
@@ -478,8 +487,14 @@ export async function applySignatureToPdf(
     return originalBytes.slice();
   }
 
+  const sourceHashHex = await computeSha256Hex(originalBytes);
+  const shortHash = sourceHashHex.slice(0, 12).toUpperCase();
+  const signedDate = new Date(signature.appliedAt || Date.now());
+  const includeStamp = signature.includeAuditStamp !== false;
+
   const pdfDoc = await PDFDocument.load(originalBytes.slice());
   const font = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
+  const regularFont = await pdfDoc.embedFont(StandardFonts.Helvetica);
   const sigImageBytes = dataUrlToUint8Array(signature.signatureDataUrl);
   const sigImage = await pdfDoc.embedPng(sigImageBytes);
 
@@ -489,6 +504,17 @@ export async function applySignatureToPdf(
     signature.inkColor === '#1D4ED8'
       ? rgb(29 / 255, 78 / 255, 216 / 255)
       : rgb(17 / 255, 24 / 255, 39 / 255);
+  const mutedStampRgb = rgb(100 / 255, 116 / 255, 139 / 255);
+
+  const dateStampStr = signedDate.toLocaleString('en-US', {
+    year: 'numeric',
+    month: 'short',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: true,
+  });
+  const stampText = `Signed ${dateStampStr} · SHA-256: ${shortHash}`;
 
   for (const field of fields) {
     const page = pages[field.pageIndex];
@@ -526,7 +552,6 @@ export async function applySignatureToPdf(
     const drawH = imgDims.height * sigScale;
 
     const sigX = field.centerX - drawW / 2;
-    // Vertically center signature cleanly in the gap between Acknowledged By and printed name
     const verticalCenter = nameTopY + rawSpaceHeight * 0.48;
     const sigY = Math.max(nameTopY + 1, verticalCenter - drawH / 2);
 
@@ -544,6 +569,42 @@ export async function applySignatureToPdf(
       font,
       color: inkRgb,
     });
+
+    // 3. Optional subtle tamper-detection audit footer at bottom of signed page
+    if (includeStamp) {
+      const stampSize = 6.5;
+      const stampW = regularFont.widthOfTextAtSize(stampText, stampSize);
+      const { width: pageW } = page.getSize();
+      const stampX = Math.max(18, Math.min(pageW - stampW - 18, (pageW - stampW) / 2));
+      page.drawText(stampText, {
+        x: stampX,
+        y: 14,
+        size: stampSize,
+        font: regularFont,
+        color: mutedStampRgb,
+      });
+    }
+  }
+
+  // Embed integrity metadata for easy audit verification
+  try {
+    pdfDoc.setAuthor(signature.name.trim());
+    pdfDoc.setSubject(`Signed electronically by ${signature.name.trim()} (Source SHA-256: ${sourceHashHex})`);
+    pdfDoc.setKeywords(['signed', `audit-id:${shortHash}`, `sha256:${sourceHashHex}`]);
+    pdfDoc.setProducer('PDF reader/editor');
+    pdfDoc.setModificationDate(signedDate);
+  } catch {
+    // Skip metadata if PDF restricts catalog updates
+  }
+
+  // Flatten interactive AcroForm fields so form values cannot be altered trivially
+  try {
+    const form = pdfDoc.getForm();
+    if (form.getFields().length > 0) {
+      form.flatten();
+    }
+  } catch {
+    // PDF has no AcroForm or uses unsupported XFA form
   }
 
   const saved = await pdfDoc.save();
@@ -805,11 +866,12 @@ export async function generateSamplePdfFiles(): Promise<
 }
 
 export function getSignedFileName(originalName: string): string {
-  if (originalName.toLowerCase().endsWith('-signed.pdf')) {
-    return originalName;
+  const safe = sanitizeFileName(originalName, 'document.pdf');
+  if (safe.toLowerCase().endsWith('-signed.pdf')) {
+    return safe;
   }
-  const base = originalName.replace(/\.pdf$/i, '');
-  return `${base}-signed.pdf`;
+  const base = safe.replace(/\.pdf$/i, '');
+  return sanitizeFileName(`${base}-signed.pdf`, 'document-signed.pdf');
 }
 
 export function formatFileSize(bytes: number): string {
@@ -819,10 +881,16 @@ export function formatFileSize(bytes: number): string {
 }
 
 export function downloadBlob(blob: Blob, filename: string): void {
+  const safeName = filename
+    .replace(/\\/g, '/')
+    .split('/')
+    .pop()!
+    .replace(/[\u0000-\u001f\u007f<>:"|?*]/g, '_')
+    .trim() || 'download';
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = filename;
+  a.download = safeName;
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);

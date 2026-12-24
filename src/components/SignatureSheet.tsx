@@ -172,6 +172,7 @@ export const SignatureSheet: React.FC<SignatureSheetProps> = ({
     saveOnlyMode || savedProfiles.length === 0
   );
   const [errorMsg, setErrorMsg] = useState('');
+  const [includeAuditStamp, setIncludeAuditStamp] = useState(true);
   const [canvasSize, setCanvasSize] = useState({ width: 420, height: 156 });
 
   useEffect(() => {
@@ -415,6 +416,7 @@ export const SignatureSheet: React.FC<SignatureSheetProps> = ({
       signatureDataUrl: finalPng,
       inkColor,
       appliedAt: Date.now(),
+      includeAuditStamp,
     };
   };
 
@@ -639,19 +641,33 @@ export const SignatureSheet: React.FC<SignatureSheetProps> = ({
             />
           </div>
 
-          {/* Save for future use toggle */}
+          {/* Save & verification stamp toggles */}
           {!saveOnlyMode && (
-            <label className="flex items-center gap-3 py-1 cursor-pointer select-none min-h-[40px]">
-              <input
-                type="checkbox"
-                checked={saveForFuture}
-                onChange={(e) => setSaveForFuture(e.target.checked)}
-                className="w-4 h-4 rounded border-slate-300 text-[#DC2626] focus:ring-[#DC2626] accent-[#DC2626]"
-              />
-              <span className="text-sm text-slate-700">
-                Save Name &amp; Signature for future use
-              </span>
-            </label>
+            <div className="space-y-1">
+              <label className="flex items-center gap-3 py-1 cursor-pointer select-none min-h-[38px]">
+                <input
+                  type="checkbox"
+                  checked={saveForFuture}
+                  onChange={(e) => setSaveForFuture(e.target.checked)}
+                  className="w-4 h-4 rounded border-slate-300 text-[#DC2626] focus:ring-[#DC2626] accent-[#DC2626]"
+                />
+                <span className="text-sm text-slate-700">
+                  Save Name &amp; Signature for future use
+                </span>
+              </label>
+
+              <label className="flex items-center gap-3 py-1 cursor-pointer select-none min-h-[38px]">
+                <input
+                  type="checkbox"
+                  checked={includeAuditStamp}
+                  onChange={(e) => setIncludeAuditStamp(e.target.checked)}
+                  className="w-4 h-4 rounded border-slate-300 text-[#DC2626] focus:ring-[#DC2626] accent-[#DC2626]"
+                />
+                <span className="text-xs text-slate-600">
+                  Add verification stamp (date &amp; SHA-256 ID) &amp; flatten form fields
+                </span>
+              </label>
+            </div>
           )}
 
           {errorMsg && (

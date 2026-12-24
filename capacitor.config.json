@@ -3,7 +3,9 @@
   "appName": "PDF editor by Abskikoi",
   "webDir": "dist",
   "android": {
-    "adjustMarginsForEdgeToEdge": "auto"
+    "adjustMarginsForEdgeToEdge": "auto",
+    "webContentsDebuggingEnabled": false,
+    "allowMixedContent": false
   },
   "plugins": {
     "StatusBar": {

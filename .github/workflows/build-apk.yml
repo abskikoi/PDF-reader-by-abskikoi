@@ -5,6 +5,9 @@ on:
   push:
     branches: [ main ]
 
+permissions:
+  contents: read
+
 jobs:
   build-apk:
     runs-on: ubuntu-latest
@@ -17,32 +20,60 @@ jobs:
         with:
           node-version: 20
 
-      - name: Install app and Capacitor dependencies
+      - name: Install app and pinned Capacitor dependencies
         run: |
           if [ -f package-lock.json ]; then
             npm ci --legacy-peer-deps
           else
+            echo "::warning::No package-lock.json found; commit package-lock.json for reproducible builds."
             npm install --legacy-peer-deps
           fi
-          npm install --legacy-peer-deps @capacitor/core @capacitor/android @capacitor/status-bar
-          npm install --legacy-peer-deps -D @capacitor/cli
+          npm install --no-save --legacy-peer-deps \
+            @capacitor/core@7.0.1 \
+            @capacitor/android@7.0.1 \
+            @capacitor/status-bar@7.0.1
+          npm install --no-save --legacy-peer-deps -D \
+            @capacitor/cli@7.0.1 \
+            @capacitor/assets@3.0.5
 
       - name: Build web app
         run: npm run build
 
-      - name: Generate Android project and icons
+      - name: Generate Android project, icons, and harden manifest
         run: |
           if [ ! -d android ]; then
             npx cap add android
           fi
           if [ -f assets/pdf.png ]; then
             cp assets/pdf.png assets/icon.png
-            npx --yes @capacitor/assets generate --android
+            npx @capacitor/assets generate --android
           elif [ -f assets/icon.png ]; then
-            npx --yes @capacitor/assets generate --android
+            npx @capacitor/assets generate --android
           else
             echo "No assets/pdf.png or assets/icon.png found; keeping default Capacitor icon."
           fi
+
+          # Harden AndroidManifest.xml: block unencrypted cloud backup & cleartext HTTP
+          MANIFEST="android/app/src/main/AndroidManifest.xml"
+          if [ -f "$MANIFEST" ]; then
+            python3 - <<'PY'
+          import re
+          path = "android/app/src/main/AndroidManifest.xml"
+          with open(path, "r", encoding="utf-8") as f:
+              xml = f.read()
+          if 'android:allowBackup=' in xml:
+              xml = re.sub(r'android:allowBackup="(true|false)"', 'android:allowBackup="false"', xml)
+          else:
+              xml = xml.replace('<application', '<application android:allowBackup="false"', 1)
+          if 'android:usesCleartextTraffic=' in xml:
+              xml = re.sub(r'android:usesCleartextTraffic="(true|false)"', 'android:usesCleartextTraffic="false"', xml)
+          else:
+              xml = xml.replace('<application', '<application android:usesCleartextTraffic="false"', 1)
+          with open(path, "w", encoding="utf-8") as f:
+              f.write(xml)
+          PY
+          fi
+
           npx cap sync android
 
       - name: Setup Java
@@ -51,14 +82,34 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: Build debug APK
+      - name: Build signed release APK (or debug fallback if secrets unset)
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
         working-directory: android
         run: |
-          ./gradlew assembleDebug
-          mv app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/PDF_by_Abski.apk
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASS" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASS" ]; then
+            echo "$KEYSTORE_B64" | base64 --decode > app/release.keystore
+            ./gradlew assembleRelease \
+              -Pandroid.injected.signing.store.file="$(pwd)/app/release.keystore" \
+              -Pandroid.injected.signing.store.password="$KEYSTORE_PASS" \
+              -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
+              -Pandroid.injected.signing.key.password="$KEY_PASS"
+            rm -f app/release.keystore
+            mv app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/PDF_by_Abski.apk
+            echo "APK_PATH=android/app/build/outputs/apk/release/PDF_by_Abski.apk" >> "$GITHUB_ENV"
+          else
+            echo "::warning::Signing secrets not set. Building debug APK. Add ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, and ANDROID_KEY_PASSWORD in GitHub Secrets for signed release APKs."
+            ./gradlew assembleDebug
+            mv app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/PDF_by_Abski.apk
+            echo "APK_PATH=android/app/build/outputs/apk/debug/PDF_by_Abski.apk" >> "$GITHUB_ENV"
+          fi
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: PDF_by_Abski.apk
-          path: android/app/build/outputs/apk/debug/PDF_by_Abski.apk
+          path: ${{ env.APK_PATH }}
+          retention-days: 14

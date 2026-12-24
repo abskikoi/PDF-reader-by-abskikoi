@@ -1,4 +1,4 @@
-import React, { useCallback, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   BookmarkCheck,
@@ -18,6 +18,7 @@ import { DocumentScannerModal } from './components/DocumentScannerModal';
 import { MergePdfView } from './components/MergePdfView';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PdfViewerPane } from './components/PdfViewerPane';
+import { PinLockModal, PinModalMode } from './components/PinLockModal';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { SavedSignaturesView } from './components/SavedSignaturesView';
 import { SignaturePreviewBlock } from './components/SignaturePreviewBlock';
@@ -35,8 +36,22 @@ import {
 } from './lib/pdfEngine';
 import { appendPdfAttachment, GeneratedPdfOutput } from './lib/pdfTools';
 import {
+  createPinLock,
+  MAX_UPLOAD_BATCH_COUNT,
+  PinMeta,
+  sanitizeFileName,
+  validatePdfBytes,
+  verifyPinUnlock,
+} from './lib/security';
+import {
+  clearAllSavedData,
   deleteSignatureProfile,
+  disableEncryptedVault,
+  enableEncryptedVault,
+  loadEncryptedSignatures,
+  loadPinMeta,
   loadSavedSignatures,
+  savePinMeta,
   setDefaultSignatureProfile,
   upsertSavedSignature,
 } from './lib/storage';
@@ -69,6 +84,17 @@ export default function App() {
     () => loadSavedSignatures()
   );
 
+  // Encrypted signature vault & PIN lock state (key stays strictly in JS memory)
+  const [pinMeta, setPinMeta] = useState<PinMeta | null>(() => loadPinMeta());
+  const [vaultKey, setVaultKey] = useState<CryptoKey | null>(null);
+  const [pinModalOpen, setPinModalOpen] = useState(false);
+  const [pinModalMode, setPinModalMode] = useState<PinModalMode>('unlock');
+  const [pinError, setPinError] = useState('');
+  const [lockoutSeconds, setLockoutSeconds] = useState(0);
+
+  const pinEnabled = pinMeta !== null;
+  const isVaultLocked = pinEnabled && vaultKey === null;
+
   const [isDragging, setIsDragging] = useState(false);
   const [isLoadingFiles, setIsLoadingFiles] = useState(false);
   const [isBatchProcessing, setIsBatchProcessing] = useState(false);
@@ -87,6 +113,33 @@ export default function App() {
 
   // Toast queue
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
+
+  // Auto-lock encrypted vault whenever the app/tab goes to background
+  useEffect(() => {
+    const onVisibilityChange = () => {
+      if (document.hidden && pinMeta) {
+        setVaultKey(null);
+        setSavedProfiles([]);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => document.removeEventListener('visibilitychange', onVisibilityChange);
+  }, [pinMeta]);
+
+  // Live countdown ticker when PIN attempts trigger cooldown lockout
+  useEffect(() => {
+    if (!pinMeta || pinMeta.lockedUntil <= Date.now()) {
+      setLockoutSeconds(0);
+      return;
+    }
+    const update = () => {
+      const rem = Math.max(0, Math.ceil((pinMeta.lockedUntil - Date.now()) / 1000));
+      setLockoutSeconds(rem);
+    };
+    update();
+    const timer = window.setInterval(update, 500);
+    return () => window.clearInterval(timer);
+  }, [pinMeta]);
 
   const pushToast = useCallback(
     (text: string, tone: ToastMessage['tone'] = 'info') => {
@@ -188,21 +241,38 @@ export default function App() {
 
   const handleFilesSelected = async (fileList: FileList | null) => {
     if (!fileList || fileList.length === 0) return;
-    const files = Array.from(fileList).filter(
+    const rawFiles = Array.from(fileList).filter(
       (f) =>
         f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf')
     );
-    if (files.length === 0) {
+    if (rawFiles.length === 0) {
       pushToast('Please select one or more PDF files.', 'warning');
       return;
     }
 
+    const files = rawFiles.slice(0, MAX_UPLOAD_BATCH_COUNT);
+    if (rawFiles.length > MAX_UPLOAD_BATCH_COUNT) {
+      pushToast(
+        `Limited to ${MAX_UPLOAD_BATCH_COUNT} PDFs per upload for stability.`,
+        'warning'
+      );
+    }
+
     const entries: Array<{ name: string; bytes: Uint8Array }> = [];
     for (const file of files) {
+      const safeName = sanitizeFileName(file.name, 'document.pdf');
       const buf = await file.arrayBuffer();
-      entries.push({ name: file.name, bytes: new Uint8Array(buf) });
+      const bytes = new Uint8Array(buf);
+      const check = validatePdfBytes(bytes, safeName);
+      if (!check.ok) {
+        pushToast(check.reason || `Skipped invalid file "${safeName}".`, 'warning');
+        continue;
+      }
+      entries.push({ name: safeName, bytes });
     }
-    await ingestPdfEntries(entries);
+    if (entries.length > 0) {
+      await ingestPdfEntries(entries);
+    }
   };
 
   const handleLoadSampleForms = async () => {
@@ -256,13 +326,21 @@ export default function App() {
     saveForFuture: boolean
   ) => {
     if (!saveForFuture) return;
+    if (isVaultLocked) {
+      pushToast('Unlock Saved Signatures with your PIN to save new profiles.', 'warning');
+      return;
+    }
     setSavedProfiles((prev) =>
-      upsertSavedSignature(prev, {
-        label: signature.name,
-        name: signature.name,
-        signatureDataUrl: signature.signatureDataUrl,
-        inkColor: signature.inkColor,
-      })
+      upsertSavedSignature(
+        prev,
+        {
+          label: signature.name,
+          name: signature.name,
+          signatureDataUrl: signature.signatureDataUrl,
+          inkColor: signature.inkColor,
+        },
+        vaultKey
+      )
     );
   };
 
@@ -366,16 +444,88 @@ export default function App() {
   };
 
   const handleSaveProfileOnly = (signature: AppliedSignature) => {
+    if (isVaultLocked) {
+      pushToast('Unlock Saved Signatures first.', 'warning');
+      return;
+    }
     setSavedProfiles((prev) =>
-      upsertSavedSignature(prev, {
-        label: signature.name,
-        name: signature.name,
-        signatureDataUrl: signature.signatureDataUrl,
-        inkColor: signature.inkColor,
-      })
+      upsertSavedSignature(
+        prev,
+        {
+          label: signature.name,
+          name: signature.name,
+          signatureDataUrl: signature.signatureDataUrl,
+          inkColor: signature.inkColor,
+        },
+        vaultKey
+      )
     );
     setSheetOpen(false);
     pushToast(`Saved signature for ${signature.name}.`, 'success');
+  };
+
+  const handlePinModalSubmit = async (pin: string) => {
+    setPinError('');
+
+    if (pinModalMode === 'setup') {
+      try {
+        const { meta, key } = await createPinLock(pin);
+        await enableEncryptedVault(savedProfiles, meta, key);
+        setPinMeta(meta);
+        setVaultKey(key);
+        setPinModalOpen(false);
+        pushToast('PIN lock enabled. Saved signatures are now encrypted.', 'success');
+      } catch (err) {
+        setPinError(err instanceof Error ? err.message : 'Could not enable PIN lock.');
+      }
+      return;
+    }
+
+    if (!pinMeta) return;
+    const res = await verifyPinUnlock(pin, pinMeta);
+    savePinMeta(res.updatedMeta);
+    setPinMeta(res.updatedMeta);
+
+    if (!res.ok || !res.key) {
+      setPinError(
+        res.lockoutSecondsRemaining
+          ? `Too many attempts. Wait ${res.lockoutSecondsRemaining}s.`
+          : 'Incorrect PIN. Please try again.'
+      );
+      return;
+    }
+
+    const decrypted = await loadEncryptedSignatures(res.key);
+    if (pinModalMode === 'disable') {
+      disableEncryptedVault(decrypted);
+      setPinMeta(null);
+      setVaultKey(null);
+      setSavedProfiles(decrypted);
+      setPinModalOpen(false);
+      pushToast('PIN lock removed.', 'info');
+      return;
+    }
+
+    setVaultKey(res.key);
+    setSavedProfiles(decrypted);
+    setPinModalOpen(false);
+    pushToast('Saved signatures unlocked.', 'success');
+  };
+
+  const handleLockVaultNow = () => {
+    if (!pinEnabled) return;
+    setVaultKey(null);
+    setSavedProfiles([]);
+    pushToast('Saved signatures locked.', 'info');
+  };
+
+  const handleClearAllSavedData = () => {
+    clearAllSavedData();
+    setPinMeta(null);
+    setVaultKey(null);
+    setSavedProfiles([]);
+    setPinError('');
+    pushToast('Cleared all saved signatures and PIN lock.', 'info');
   };
 
   const handleRescanDoc = async (docId: string) => {
@@ -525,8 +675,15 @@ export default function App() {
   };
 
   const handleAttachPdfFile = async (docId: string, file: File) => {
+    const safeName = sanitizeFileName(file.name, 'attachment.pdf');
     const buf = await file.arrayBuffer();
-    await attachBytesToDocument(docId, new Uint8Array(buf), file.name);
+    const bytes = new Uint8Array(buf);
+    const check = validatePdfBytes(bytes, safeName);
+    if (!check.ok) {
+      pushToast(check.reason || 'Invalid PDF attachment.', 'warning');
+      return;
+    }
+    await attachBytesToDocument(docId, bytes, safeName);
   };
 
   const handleScannerAttach = async (pdfBytes: Uint8Array, pageCount: number) => {
@@ -735,16 +892,43 @@ export default function App() {
             <SavedSignaturesView
               profiles={savedProfiles}
               openPdfCount={docs.length}
+              pinEnabled={pinEnabled}
+              isLocked={isVaultLocked}
+              onUnlockClick={() => {
+                setPinError('');
+                setPinModalMode('unlock');
+                setPinModalOpen(true);
+              }}
+              onLockNow={handleLockVaultNow}
+              onSetupPin={() => {
+                setPinError('');
+                setPinModalMode('setup');
+                setPinModalOpen(true);
+              }}
+              onDisablePin={() => {
+                setPinError('');
+                setPinModalMode('disable');
+                setPinModalOpen(true);
+              }}
+              onClearAllData={() => {
+                setPinError('');
+                setPinModalMode('confirm-clear');
+                setPinModalOpen(true);
+              }}
               onCreateNew={() => {
                 setSheetMode('save-only');
                 setSheetOpen(true);
               }}
               onSetDefault={(id) => {
-                setSavedProfiles((prev) => setDefaultSignatureProfile(prev, id));
+                setSavedProfiles((prev) =>
+                  setDefaultSignatureProfile(prev, id, vaultKey)
+                );
                 pushToast('Default signature updated.', 'info');
               }}
               onDelete={(id) => {
-                setSavedProfiles((prev) => deleteSignatureProfile(prev, id));
+                setSavedProfiles((prev) =>
+                  deleteSignatureProfile(prev, id, vaultKey)
+                );
                 pushToast('Saved signature removed.', 'info');
               }}
               onApplyToAllOpen={(profile) => {
@@ -754,6 +938,7 @@ export default function App() {
                     signatureDataUrl: profile.signatureDataUrl,
                     inkColor: profile.inkColor,
                     appliedAt: Date.now(),
+                    includeAuditStamp: true,
                   },
                   false
                 );
@@ -1102,6 +1287,17 @@ export default function App() {
         open={scannerDocId !== null}
         onClose={() => setScannerDocId(null)}
         onAttachPdf={(bytes, pageCount) => void handleScannerAttach(bytes, pageCount)}
+      />
+
+      {/* PIN Lock & Clear-Data Security Modal */}
+      <PinLockModal
+        open={pinModalOpen}
+        mode={pinModalMode}
+        errorText={pinError}
+        lockoutSeconds={lockoutSeconds}
+        onClose={() => setPinModalOpen(false)}
+        onSubmitPin={handlePinModalSubmit}
+        onConfirmClear={handleClearAllSavedData}
       />
 
       {/* Offline status indicator */}

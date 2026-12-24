@@ -31,6 +31,8 @@ export interface AppliedSignature {
   signatureDataUrl: string;
   inkColor: SignatureInkColor;
   appliedAt: number;
+  includeAuditStamp?: boolean;
+  auditId?: string;
 }
 
 export type PdfDocStatus =
