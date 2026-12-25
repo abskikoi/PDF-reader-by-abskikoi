@@ -10,6 +10,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const BASE_PATH = '/PDF-reader-by-abskikoi/';
+const ENTRA_LOGIN_ORIGIN = 'https://login.microsoftonline.com';
 
 const PRODUCTION_CSP = [
   "default-src 'self'",
@@ -19,10 +20,11 @@ const PRODUCTION_CSP = [
   "img-src 'self' data: blob:",
   "font-src 'self' data:",
   "media-src 'self' blob: mediastream:",
-  "connect-src 'self' blob: data: https://login.microsoftonline.com https://graph.microsoft.com",
+  `connect-src 'self' blob: data: ${ENTRA_LOGIN_ORIGIN}`,
+  `frame-src 'self' ${ENTRA_LOGIN_ORIGIN}`,
   "object-src 'none'",
   "base-uri 'self'",
-  "form-action 'self' https://login.microsoftonline.com",
+  `form-action 'self' ${ENTRA_LOGIN_ORIGIN}`,
 ].join('; ');
 
 export default defineConfig(() => {
@@ -31,7 +33,7 @@ export default defineConfig(() => {
     plugins: [
       react(),
       tailwindcss(),
-      // Inject strict Content Security Policy into built HTML
+      // Inject strict Content Security Policy into built HTML (scoped strictly to Microsoft Entra ID login)
       {
         name: 'inject-production-csp',
         apply: 'build',
@@ -92,7 +94,19 @@ export default defineConfig(() => {
         workbox: {
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2,mjs}'],
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
-          navigateFallbackDenylist: [/^\/PDF-reader-by-abskikoi\/\.auth\//],
+          navigateFallback: `${BASE_PATH}index.html`,
+          navigateFallbackDenylist: [
+            /^\/\.auth\//,
+            /^\/PDF-reader-by-abskikoi\/\.auth\//,
+            /[?&](code|state|error|error_description|id_token|access_token|session_state|client_info)=/i,
+            /\/auth-callback/i,
+          ],
+          runtimeCaching: [
+            {
+              urlPattern: /^https:\/\/login\.microsoftonline\.com\//i,
+              handler: 'NetworkOnly',
+            },
+          ],
         },
         devOptions: {
           enabled: true,

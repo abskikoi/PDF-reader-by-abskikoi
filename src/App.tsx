@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { AccountInfo } from '@azure/msal-browser';
 import {
   AlertCircle,
   BookmarkCheck,
@@ -7,6 +8,7 @@ import {
   Download,
   FileText,
   Layers,
+  LogOut,
   Scissors,
   Share2,
   Trash2,
@@ -67,9 +69,14 @@ function makeId(prefix: string): string {
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
 }
 
-const APP_LOGO_URL = '/assets/aistudio/pdf_cffb1117.png';
+const APP_LOGO_URL = `${import.meta.env.BASE_URL}assets/aistudio/pdf_cffb1117.png`;
 
-export default function App() {
+interface AppProps {
+  userAccount?: AccountInfo | null;
+  onSignOut?: () => void;
+}
+
+export default function App({ userAccount, onSignOut }: AppProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [activeTab, setActiveTab] = useState<AppTab>('viewer');
@@ -860,6 +867,25 @@ export default function App() {
             <Upload className="w-4 h-4" />
             <span>Upload PDF</span>
           </button>
+          {onSignOut && (
+            <button
+              type="button"
+              onClick={onSignOut}
+              title={
+                userAccount?.username
+                  ? `Sign out (${userAccount.username})`
+                  : 'Sign out'
+              }
+              aria-label="Sign out"
+              className="min-h-[38px] sm:min-h-[40px] inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 sm:px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 hover:text-slate-900 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <LogOut className="w-4 h-4 text-slate-500" />
+              <span className="hidden xl:inline max-w-[140px] truncate">
+                {userAccount?.name || userAccount?.username || 'Sign out'}
+              </span>
+              <span className="hidden sm:inline xl:hidden">Sign out</span>
+            </button>
+          )}
         </div>
       </header>
 
